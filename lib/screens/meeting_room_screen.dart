@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fair_split/services/auth_service.dart';
+import 'payment_screen.dart';
 
 class MeetingRoomScreen extends StatefulWidget {
   final String meetingId;
@@ -223,6 +224,33 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                       label: const Text('술자리 시작!'),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: Colors.orange,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                ],
+                if (widget.isHost) ...[
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => PaymentScreen(
+                              meetingId: widget.meetingId,
+                              isHost: true,
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.payments_outlined),
+                      label: const Text('송금 현황 확인'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF3D7EFF),
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(vertical: 16),
                       ),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fair_split/services/auth_service.dart';
+import 'package:confetti/confetti.dart';
 import 'meeting_room_screen.dart';
 import 'dart:math';
 
@@ -18,6 +19,21 @@ class _CreateMeetingScreenState extends State<CreateMeetingScreen> {
   final _db = FirebaseFirestore.instance;
   bool _isLoading = false;
   String? _createdMeetingId;
+  late ConfettiController _confettiController;
+
+  @override
+  void initState() {
+    super.initState();
+    _confettiController = ConfettiController(
+      duration: const Duration(seconds: 3),
+    );
+  }
+
+  @override
+  void dispose() {
+    _confettiController.dispose();
+    super.dispose();
+  }
 
   String _generateCode() {
     const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
@@ -62,6 +78,7 @@ class _CreateMeetingScreenState extends State<CreateMeetingScreen> {
       _createdMeetingId = docRef.id;
 
       if (mounted) {
+        _confettiController.play();
         _showCodeDialog(code, _meetingNameController.text.trim());
       }
     } catch (e) {
@@ -221,54 +238,73 @@ class _CreateMeetingScreenState extends State<CreateMeetingScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FA),
-      appBar: AppBar(
-        title: const Text('모임 생성'),
-        backgroundColor: Colors.white,
-      ),
-      body: Padding(
-        padding: const EdgeInsets.all(24.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const SizedBox(height: 8),
-            const Text(
-              '모임 이름',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-                color: Color(0xFF444444),
-              ),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _meetingNameController,
-              decoration: const InputDecoration(
-                hintText: '예) 10월 회식, 친구들 모임',
-                prefixIcon: Icon(Icons.group_outlined, size: 20),
-              ),
-            ),
-            const SizedBox(height: 32),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: _isLoading ? null : _createMeeting,
-                child: _isLoading
-                    ? const SizedBox(
-                  height: 20,
-                  width: 20,
-                  child: CircularProgressIndicator(
-                    color: Colors.white,
-                    strokeWidth: 2,
+    return Stack(
+      children: [
+        Scaffold(
+          backgroundColor: const Color(0xFFF8F9FA),
+          appBar: AppBar(
+            title: const Text('모임 생성'),
+            backgroundColor: Colors.white,
+          ),
+          body: Padding(
+            padding: const EdgeInsets.all(24.0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(height: 8),
+                const Text(
+                  '모임 이름',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: Color(0xFF444444),
                   ),
-                )
-                    : const Text('모임 생성하기'),
-              ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _meetingNameController,
+                  decoration: const InputDecoration(
+                    hintText: '예) 10월 회식, 친구들 모임',
+                    prefixIcon: Icon(Icons.group_outlined, size: 20),
+                  ),
+                ),
+                const SizedBox(height: 32),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: _isLoading ? null : _createMeeting,
+                    child: _isLoading
+                        ? const SizedBox(
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2,
+                      ),
+                    )
+                        : const Text('모임 생성하기'),
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
-      ),
+        Align(
+          alignment: Alignment.topCenter,
+          child: ConfettiWidget(
+            confettiController: _confettiController,
+            blastDirectionality: BlastDirectionality.explosive,
+            shouldLoop: false,
+            colors: const [
+              Color(0xFF1D9E75),
+              Color(0xFFFFC107),
+              Color(0xFFFF5722),
+              Color(0xFF2196F3),
+              Color(0xFF9C27B0),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

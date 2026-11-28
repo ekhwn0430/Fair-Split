@@ -4,6 +4,8 @@ import 'login_screen.dart';
 import 'create_meeting_screen.dart';
 import 'join_meeting_screen.dart';
 import 'my_page_screen.dart';
+import 'meeting_history_screen.dart';
+import 'package:fair_split/widgets/bouncy_button.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -194,6 +196,20 @@ class _HomeScreenState extends State<HomeScreen> {
                 );
               },
             ),
+            const SizedBox(height: 12),
+            _ActionCard(
+              icon: Icons.history_rounded,
+              title: '모임 이력',
+              subtitle: '참여했던 모임 목록을 확인하세요',
+              color: const Color(0xFF9B59B6),
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) => const MeetingHistoryScreen()),
+                );
+              },
+            ),
           ],
         ),
       ),
@@ -226,8 +242,10 @@ class _ActionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
+    return BouncyButton(
+      onPressed: onTap,
+      backgroundColor: Colors.white,
+      padding: EdgeInsets.zero,
       child: Container(
         width: double.infinity,
         padding: const EdgeInsets.all(20),
