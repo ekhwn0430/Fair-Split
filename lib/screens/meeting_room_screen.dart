@@ -5,7 +5,9 @@ import 'package:fair_split/models/settlement_models.dart';
 import 'package:fair_split/screens/receipt_upload_screen.dart';
 import 'package:fair_split/services/auth_service.dart';
 import 'package:fair_split/services/gemini_receipt_service.dart';
+import 'package:fair_split/services/meeting_settlement_service.dart';
 import 'package:fair_split/services/receipt_storage_service.dart';
+import 'payment_screen.dart';
 
 class MeetingRoomScreen extends StatefulWidget {
   final String meetingId;
@@ -146,7 +148,7 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
 
   /// 총무: 모임방 기록(참여자·도착/퇴장·체크·개인 주문)을 가지고 영수증
   /// 정산 화면으로 이동한다. 참여자 입력을 총무가 다시 하지 않아도 된다.
-  void _openSettlement(Map<String, dynamic> data) {
+  Future<void> _openSettlement(Map<String, dynamic> data) async {
     if (geminiApiKey.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -182,14 +184,29 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
       ];
     }
 
+    // 결제자는 기본으로 총무, 계좌는 회원가입 때 등록한 값을 쓴다.
+    BankAccount? hostAccount;
+    try {
+      final profile = await _authService.getUserProfile();
+      hostAccount = parseStoredAccount(profile?['accountNumber']);
+    } catch (_) {
+      // 계좌를 못 불러와도 정산은 진행하고, 참여자 입력 화면에서 입력한다.
+    }
+    if (!mounted) return;
+
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => ReceiptUploadScreen(
           service: GeminiReceiptService(apiKey: geminiApiKey),
           storage: ReceiptStorageService(),
-          initialParticipants: participants,
-          startedAt: toDate(data['startedAt']),
-          personalOrderHints: hints,
+          meeting: MeetingContext(
+            meetingId: widget.meetingId,
+            participants: participants,
+            startedAt: toDate(data['startedAt']),
+            personalOrderHints: hints,
+            payerId: _myId,
+            payerAccount: hostAccount,
+          ),
         ),
       ),
     );
@@ -294,6 +311,35 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                       label: const Text('술자리 시작!'),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: Colors.orange,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                ],
+                // 정산이 끝나면 모두에게: 총무는 송금 현황, 참여자는 내 금액·송금
+                if (data['settlement'] != null) ...[
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => PaymentScreen(
+                              meetingId: widget.meetingId,
+                              isHost: widget.isHost,
+                              myId: _myId,
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.payments_outlined),
+                      label: Text(widget.isHost ? '송금 현황 확인' : '내 정산 금액 · 송금하기'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF3D7EFF),
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(vertical: 16),
                       ),

@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import '../models/settlement_models.dart';
 import '../services/gemini_receipt_service.dart';
 import '../services/receipt_storage_service.dart';
+import '../theme/app_theme.dart';
 import 'participant_input_screen.dart';
 import 'receipt_edit_screen.dart';
 import 'receipt_list_screen.dart';
@@ -15,19 +16,15 @@ class ReceiptUploadScreen extends StatefulWidget {
     super.key,
     required this.service,
     required this.storage,
-    this.initialParticipants = const [],
-    this.startedAt,
-    this.personalOrderHints = const {},
+    this.meeting,
   });
 
   final GeminiReceiptService service;
   final ReceiptStorageService storage;
 
-  /// 모임방에서 넘어온 참여자·시작 시각·개인 주문 메뉴명. 영수증 확인 후
-  /// 참여자 입력 화면에 그대로 채워 넣는다.
-  final List<Participant> initialParticipants;
-  final DateTime? startedAt;
-  final Map<String, List<String>> personalOrderHints;
+  /// 모임방에서 들어왔으면 그 모임 기록. 영수증 확인 후 참여자 입력
+  /// 화면에 그대로 채워 넣는다.
+  final MeetingContext? meeting;
 
   @override
   State<ReceiptUploadScreen> createState() => _ReceiptUploadScreenState();
@@ -85,11 +82,9 @@ class _ReceiptUploadScreenState extends State<ReceiptUploadScreen> {
       if (!mounted) return;
       await Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (context) => ParticipantInputScreen(
+          builder: (context) => ParticipantInputScreen.forMeeting(
             workingSet: workingSet,
-            initialParticipants: widget.initialParticipants,
-            startedAt: widget.startedAt,
-            personalOrderHints: widget.personalOrderHints,
+            meeting: widget.meeting,
           ),
         ),
       );
@@ -150,122 +145,260 @@ class _ReceiptUploadScreenState extends State<ReceiptUploadScreen> {
     if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (context) => ParticipantInputScreen(
+        builder: (context) => ParticipantInputScreen.forMeeting(
           workingSet: workingSet,
-          initialParticipants: widget.initialParticipants,
-          startedAt: widget.startedAt,
-          personalOrderHints: widget.personalOrderHints,
+          meeting: widget.meeting,
         ),
+      ),
+    );
+  }
+
+  void _openReceiptList() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) =>
+            ReceiptListScreen(storage: widget.storage, meeting: widget.meeting),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('영수증 업로드'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.list_alt),
-            tooltip: '저장된 영수증',
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (context) =>
-                      ReceiptListScreen(storage: widget.storage),
-                ),
-              );
-            },
+      body: SafeArea(
+        child: _isAnalyzing ? const _AnalyzingView() : _buildHome(context),
+      ),
+    );
+  }
+
+  Widget _buildHome(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppDimens.screenPadding,
+        vertical: 20,
+      ),
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.balance_outlined, color: AppColors.primary, size: 26),
+            const SizedBox(width: 8),
+            const Text(
+              'Fair-Split',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            const Spacer(),
+            IconButton(
+              icon: const Icon(Icons.receipt_long_outlined),
+              tooltip: '저장된 영수증',
+              onPressed: _openReceiptList,
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+        const Text('오늘의 모임,\n공정하게 정산해요.', style: AppTextStyles.screenTitle),
+        const SizedBox(height: 8),
+        const Text(
+          '영수증 한 장으로 간편하게 시작하세요.',
+          style: TextStyle(fontSize: 15, color: AppColors.textSecondary),
+        ),
+        const SizedBox(height: 20),
+        const _AiInfoCard(),
+        const SizedBox(height: 24),
+        FilledButton.icon(
+          onPressed: () => _pickAndAnalyze(ImageSource.camera),
+          icon: const Icon(Icons.photo_camera_outlined),
+          label: const Text('영수증 촬영하기'),
+        ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          onPressed: () => _pickAndAnalyze(ImageSource.gallery),
+          icon: const Icon(Icons.photo_library_outlined),
+          label: const Text('갤러리에서 가져오기'),
+        ),
+        const SizedBox(height: 20),
+        _MenuCard(
+          icon: Icons.edit_note,
+          title: '직접 입력하기',
+          description: '사진 없이 메뉴와 금액을 직접 입력합니다',
+          onTap: _manualEntry,
+        ),
+        const SizedBox(height: 12),
+        _MenuCard(
+          icon: Icons.inventory_2_outlined,
+          title: '영수증 보관함',
+          description: '저장해 둔 영수증을 다시 확인합니다',
+          onTap: _openReceiptList,
+        ),
+        if (_errorMessage != null) ...[
+          const SizedBox(height: 16),
+          _ErrorCard(message: _errorMessage!),
+        ],
+        const SizedBox(height: 16),
+        Text(
+          '영수증 텍스트 인식을 위해 이미지 데이터가 Google Gemini API로 전송됩니다.',
+          style: AppTextStyles.caption,
+          textAlign: TextAlign.center,
+        ),
+      ],
+    );
+  }
+}
+
+class _AnalyzingView extends StatelessWidget {
+  const _AnalyzingView();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CircularProgressIndicator(color: AppColors.primary),
+          SizedBox(height: 16),
+          Text('영수증을 분석하는 중입니다...', style: TextStyle(color: AppColors.textSecondary)),
+        ],
+      ),
+    );
+  }
+}
+
+/// AI 영수증 분석을 소개하는 연한 민트색 안내 카드. 영수증 스캔을
+/// 연상시키도록 간단한 아이콘 그래픽을 함께 보여준다.
+class _AiInfoCard extends StatelessWidget {
+  const _AiInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppColors.primarySoft,
+        borderRadius: BorderRadius.circular(AppDimens.cardRadius),
+      ),
+      child: Column(
+        children: [
+          Container(
+            width: 64,
+            height: 64,
+            decoration: const BoxDecoration(
+              color: AppColors.cardBackground,
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.document_scanner_outlined,
+              size: 32,
+              color: AppColors.primary,
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'AI 영수증 분석',
+            style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            '사진 한 장만 올리면 메뉴·금액·주류 분류를 자동으로 인식해요.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
           ),
         ],
       ),
-      body: SafeArea(
+    );
+  }
+}
+
+/// 아이콘·설명·화살표가 있는 메뉴 카드(직접 입력하기, 영수증 보관함 등).
+class _MenuCard extends StatelessWidget {
+  const _MenuCard({
+    required this.icon,
+    required this.title,
+    required this.description,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String description;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppDimens.cardRadius),
         child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
+          padding: const EdgeInsets.all(16),
+          child: Row(
             children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: const BoxDecoration(
+                  color: AppColors.primarySoft,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, color: AppColors.primary),
+              ),
+              const SizedBox(width: 12),
               Expanded(
-                child: Center(
-                  child: _isAnalyzing
-                      ? const Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            CircularProgressIndicator(),
-                            SizedBox(height: 16),
-                            Text('영수증을 분석하는 중입니다...'),
-                          ],
-                        )
-                      : Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.receipt_long,
-                              size: 96,
-                              color: theme.colorScheme.primary,
-                            ),
-                            const SizedBox(height: 16),
-                            const Text(
-                              '영수증 사진을 선택하면\n메뉴와 금액을 자동으로 인식합니다.',
-                              textAlign: TextAlign.center,
-                            ),
-                            if (_errorMessage != null) ...[
-                              const SizedBox(height: 16),
-                              Text(
-                                _errorMessage!,
-                                style: TextStyle(color: theme.colorScheme.error),
-                                textAlign: TextAlign.center,
-                              ),
-                            ],
-                          ],
-                        ),
-                ),
-              ),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _isAnalyzing
-                          ? null
-                          : () => _pickAndAnalyze(ImageSource.camera),
-                      icon: const Icon(Icons.photo_camera),
-                      label: const Text('카메라'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FilledButton.icon(
-                      onPressed: _isAnalyzing
-                          ? null
-                          : () => _pickAndAnalyze(ImageSource.gallery),
-                      icon: const Icon(Icons.photo_library),
-                      label: const Text('갤러리'),
+                    const SizedBox(height: 2),
+                    Text(
+                      description,
+                      style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: _isAnalyzing ? null : _manualEntry,
-                  icon: const Icon(Icons.edit_note),
-                  label: const Text('직접 입력'),
+                  ],
                 ),
               ),
-              const SizedBox(height: 16),
-              Text(
-                '영수증 텍스트 인식을 위해 이미지 데이터가 Google Gemini API로 전송됩니다.',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-                textAlign: TextAlign.center,
-              ),
+              const Icon(Icons.chevron_right, color: AppColors.textSecondary),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _ErrorCard extends StatelessWidget {
+  const _ErrorCard({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.error.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(AppDimens.controlRadius),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.error_outline, color: AppColors.error),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(message, style: const TextStyle(color: AppColors.error)),
+          ),
+        ],
       ),
     );
   }

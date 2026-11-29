@@ -40,6 +40,7 @@ dependencies:
   google_generative_ai: ^0.4.7
   image_picker: ^1.2.4
   path_provider: ^2.1.5
+  confetti: ^0.8.0
 
 dev_dependencies:
   flutter_test:

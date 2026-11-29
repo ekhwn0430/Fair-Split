@@ -4,25 +4,49 @@ import 'package:flutter/material.dart';
 
 import '../models/settlement_models.dart';
 import '../services/fair_settlement_calculator.dart';
+import '../theme/app_theme.dart';
+import '../widgets/payer_account_section.dart';
+import '../widgets/settlement_step_indicator.dart';
 import 'settlement_result_screen.dart';
 
 /// 참여자를 입력하고, 개인 주문 항목을 참여자에게 배정하는 화면.
 ///
 /// 1차 모임 하나만 다루며(1차·2차 확장은 추후 과제), 최소 1명 이상의
 /// 참여자가 있어야 다음 단계(정산 결과)로 이동할 수 있다.
+///
+/// 모임방에서 들어오면 참여자·도착/퇴장 시각·체크 항목·결제자(총무)와
+/// 계좌가 미리 채워진다. 영수증만으로 들어오면 빈 참여자 한 명으로 시작한다.
 class ParticipantInputScreen extends StatefulWidget {
+  /// [meeting]이 있으면 그 모임 기록으로 화면을 미리 채운다.
+  factory ParticipantInputScreen.forMeeting({
+    Key? key,
+    required ReceiptWorkingSet workingSet,
+    MeetingContext? meeting,
+  }) => ParticipantInputScreen(
+    key: key,
+    workingSet: workingSet,
+    initialParticipants: meeting?.participants ?? const [],
+    startedAt: meeting?.startedAt,
+    personalOrderHints: meeting?.personalOrderHints ?? const {},
+    meetingId: meeting?.meetingId,
+    defaultPayerId: meeting?.payerId,
+    defaultPayerAccount: meeting?.payerAccount,
+  );
+
   const ParticipantInputScreen({
     super.key,
     required this.workingSet,
     this.initialParticipants = const [],
     this.startedAt,
     this.personalOrderHints = const {},
+    this.meetingId,
+    this.defaultPayerId,
+    this.defaultPayerAccount,
   });
 
   final ReceiptWorkingSet workingSet;
 
-  /// 모임방에서 넘어온 참여자(이름·도착 시각·체크 항목). 비어 있으면 빈
-  /// 참여자 한 명으로 시작한다.
+  /// 모임방에서 넘어온 참여자(이름·도착/퇴장 시각·체크 항목).
   final List<Participant> initialParticipants;
 
   /// 모임방의 '술자리 시작' 기록. 없으면 이 화면에서 시작 시각을 고른다.
@@ -32,6 +56,14 @@ class ParticipantInputScreen extends StatefulWidget {
   /// 맞으면 그 사람에게 1개씩 미리 배정한다(총무가 수정 가능).
   final Map<String, List<String>> personalOrderHints;
 
+  /// 모임방에서 들어온 경우 그 모임 id. 정산 결과와 송금 상태를
+  /// Firestore에 저장해 참여자 폰에도 보이게 할 때 쓴다.
+  final String? meetingId;
+
+  /// 기본 결제자(보통 총무)와 회원가입 때 등록한 계좌.
+  final String? defaultPayerId;
+  final BankAccount? defaultPayerAccount;
+
   @override
   State<ParticipantInputScreen> createState() => _ParticipantInputScreenState();
 }
@@ -39,6 +71,12 @@ class ParticipantInputScreen extends StatefulWidget {
 class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
   final List<_EditableParticipant> _participants = [];
   late List<SettlementItem> _items;
+
+  /// 결제자로 선택된 참여자의 id. 선택하지 않아도(null) 정산은 그대로
+  /// 진행할 수 있다(그 경우 정산 결과 화면에서 송금 기능만 쓸 수 없다).
+  String? _payerId;
+
+  /// 영수증만으로 들어왔을 때 총무가 고르는 술자리 시작 시각.
   TimeOfDay? _startTime;
 
   @override
@@ -47,17 +85,28 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
     _items = List.of(widget.workingSet.items);
     if (widget.initialParticipants.isEmpty) {
       _addParticipant();
-    } else {
-      for (final participant in widget.initialParticipants) {
-        _participants.add(
-          _EditableParticipant.from(participant)..addListener(_onChanged),
-        );
-      }
-      _items = prefillAssignments(
-        _items,
-        [for (final p in widget.initialParticipants) p.id],
-        widget.personalOrderHints,
+      return;
+    }
+    for (final participant in widget.initialParticipants) {
+      _participants.add(
+        _EditableParticipant.from(participant)..addListener(_onChanged),
       );
+    }
+    _items = prefillAssignments(
+      _items,
+      [for (final p in widget.initialParticipants) p.id],
+      widget.personalOrderHints,
+    );
+    final payerId = widget.defaultPayerId;
+    if (payerId != null && _participants.any((p) => p.id == payerId)) {
+      _payerId = payerId;
+      final account = widget.defaultPayerAccount;
+      if (account != null) {
+        _participants.firstWhere((p) => p.id == payerId)
+          ..bankName.text = account.bankName
+          ..accountHolder.text = account.accountHolder
+          ..accountNumber.text = account.accountNumber;
+      }
     }
   }
 
@@ -93,6 +142,10 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
             ],
           ),
       ];
+      // 결제자로 선택돼 있던 참여자가 삭제되면 결제자 선택도 함께 해제한다.
+      if (_payerId == participant.id) {
+        _payerId = null;
+      }
     });
   }
 
@@ -179,7 +232,7 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
   }
 
   /// 음식·술 항목이 있는데 부담할 사람이 아무도 체크되지 않은 경우처럼
-  /// 정산을 막아야 하는 문제. 개인 주문 미배정 문제는 아래에서 따로 보여준다.
+  /// 정산을 막아야 하는 문제. 개인 주문 미배정은 아래에서 따로 보여준다.
   List<String> get _checkProblems {
     if (_participants.isEmpty) return const [];
     return FairSettlementCalculator.validate(
@@ -232,9 +285,11 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
   }
 
   void _goToResult() {
-    final participants = [for (final p in _participants) p.toParticipant()];
+    final participants = [
+      for (final p in _participants) p.toParticipant(isPayer: p.id == _payerId),
+    ];
 
-    // 룰렛 시드는 화면 이동 시 한 번만 정한다. 결과 화면을 다시 그려도
+    // 룰렛 시드는 이 화면에서 한 번만 정한다. 결과 화면을 다시 그려도
     // 당첨자가 바뀌지 않는다.
     final calculator = FairSettlementCalculator(
       startedAt: _sessionStart,
@@ -249,6 +304,7 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
           participants: participants,
           receiptTotalAmount: widget.workingSet.totalAmount,
           calculator: calculator,
+          meetingId: widget.meetingId,
         ),
       ),
     );
@@ -259,20 +315,27 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
     final personalOrderItems = _personalOrderItems;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('참여자 입력')),
+      appBar: AppBar(),
       body: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(
+            AppDimens.screenPadding,
+            0,
+            AppDimens.screenPadding,
+            16,
+          ),
           children: [
+            const SettlementStepIndicator(currentStep: SettlementStep.participants),
+            const SizedBox(height: 12),
+            const Text('누구와 함께했나요?', style: AppTextStyles.screenTitle),
+            const SizedBox(height: 16),
             _SessionTimeCard(
               paidAt: widget.workingSet.paidAt,
               fixedStart: widget.startedAt,
               startTime: _startTime,
               onPickStart: _pickStartTime,
             ),
-            const SizedBox(height: 16),
-            Text('참여자', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
+            const SizedBox(height: 12),
             for (final participant in _participants)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
@@ -285,24 +348,72 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
                   onPickLeaveTime: () => _pickLeaveTime(participant),
                 ),
               ),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: _addParticipant,
-                icon: const Icon(Icons.person_add_alt),
-                label: const Text('참여자 추가'),
+            _AddParticipantButton(onTap: _addParticipant),
+            const SizedBox(height: 20),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '결제자 선택 (선택)',
+                      style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      '영수증을 먼저 결제한 사람을 선택하면, 정산 결과 화면에서 나머지'
+                      ' 참여자가 그 사람에게 송금할 수 있도록 안내합니다. 선택하지 않아도'
+                      ' 정산은 그대로 진행할 수 있습니다.',
+                      style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final participant in _participants)
+                          ChoiceChip(
+                            label: Text(
+                              participant.name.text.trim().isEmpty
+                                  ? '(이름 없음)'
+                                  : participant.name.text.trim(),
+                            ),
+                            selected: _payerId == participant.id,
+                            onSelected: (selected) {
+                              setState(() => _payerId = selected ? participant.id : null);
+                            },
+                          ),
+                      ],
+                    ),
+                    if (_payerId != null) ...[
+                      const SizedBox(height: 12),
+                      PayerAccountSection(
+                        bankNameController: _participants
+                            .firstWhere((p) => p.id == _payerId)
+                            .bankName,
+                        accountHolderController: _participants
+                            .firstWhere((p) => p.id == _payerId)
+                            .accountHolder,
+                        accountNumberController: _participants
+                            .firstWhere((p) => p.id == _payerId)
+                            .accountNumber,
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ),
             if (personalOrderItems.isNotEmpty) ...[
-              const SizedBox(height: 24),
-              Text('개인 주문 배정', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 20),
+              const Text(
+                '개인 주문·고가 주류 배정',
+                style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+              ),
               const SizedBox(height: 4),
-              Text(
-                '고가 주류·개인 주문·음료수는 나눠 내지 않고, 주문한 사람이 '
-                '수량만큼 부담합니다.',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
+              const Text(
+                '아래 항목은 나눠 내지 않고, 주문한 사람이 수량만큼 부담합니다.',
+                style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
               ),
               const SizedBox(height: 8),
               for (final item in personalOrderItems)
@@ -322,8 +433,8 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Text(
                     '수량이 다 배정되지 않은 개인 주문이 있습니다. '
-                    '모든 개인 주문의 수량을 참여자에게 전부 배정해야 정산을 진행할 수 있습니다.',
-                    style: TextStyle(color: Theme.of(context).colorScheme.error),
+                    '모든 개인 주문·고가 주류의 수량을 참여자에게 전부 배정해야 정산을 진행할 수 있습니다.',
+                    style: const TextStyle(color: AppColors.error),
                   ),
                 ),
             ],
@@ -331,22 +442,19 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
             for (final problem in _checkProblems)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: Text(
-                  problem,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
+                child: Text(problem, style: const TextStyle(color: AppColors.error)),
               ),
             if (!_isValid && (_participants.isEmpty || !_participants.every((p) => p.isValid)))
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(
                   '참여자를 1명 이상 추가하고 이름을 입력해야 다음 단계로 이동할 수 있습니다.',
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  style: const TextStyle(color: AppColors.error),
                 ),
               ),
             FilledButton(
               onPressed: _isValid ? _goToResult : null,
-              child: const Text('정산하기'),
+              child: const Text('정산 결과 확인하기'),
             ),
           ],
         ),
@@ -363,7 +471,10 @@ class _EditableParticipant {
       leaveTime = ValueNotifier<TimeOfDay?>(null),
       ateFood = ValueNotifier<bool>(true),
       drankAlcohol = ValueNotifier<bool>(false),
-      drankBeverage = ValueNotifier<bool>(false);
+      drankBeverage = ValueNotifier<bool>(false),
+      bankName = TextEditingController(),
+      accountHolder = TextEditingController(),
+      accountNumber = TextEditingController();
 
   /// 모임방에서 넘어온 참여자로 채운다. 서버의 정확한 도착·퇴장 시각은
   /// 그대로 넘기고, 화면에는 시:분으로 보여준다.
@@ -385,6 +496,9 @@ class _EditableParticipant {
       ateFood = ValueNotifier<bool>(participant.ateFood),
       drankAlcohol = ValueNotifier<bool>(participant.drankAlcohol),
       drankBeverage = ValueNotifier<bool>(participant.drankBeverage),
+      bankName = TextEditingController(),
+      accountHolder = TextEditingController(),
+      accountNumber = TextEditingController(),
       _serverArrivedAt = participant.arrivedAt,
       _serverLeftAt = participant.leftAt;
 
@@ -397,6 +511,12 @@ class _EditableParticipant {
   final ValueNotifier<bool> ateFood;
   final ValueNotifier<bool> drankAlcohol;
   final ValueNotifier<bool> drankBeverage;
+
+  /// 결제자로 선택됐을 때만 화면에 보여주는 임시 계좌 정보 입력칸
+  /// (PayerAccountSection). 결제자가 아니면 값이 비어 있어도 무방하다.
+  final TextEditingController bankName;
+  final TextEditingController accountHolder;
+  final TextEditingController accountNumber;
 
   bool get isValid => name.text.trim().isNotEmpty;
 
@@ -412,7 +532,20 @@ class _EditableParticipant {
     drankBeverage.addListener(listener);
   }
 
-  Participant toParticipant() => Participant(
+  /// 셀 중 하나라도 입력돼 있으면 [BankAccount]를 만들어 돌려준다. 전부
+  /// 비어 있으면 계좌 정보가 없는 것으로 보고 null을 돌려준다(계좌 정보가
+  /// 없어도 정산은 그대로 진행할 수 있어야 한다).
+  BankAccount? get _bankAccountOrNull {
+    final bank = bankName.text.trim();
+    final holder = accountHolder.text.trim();
+    final number = accountNumber.text.trim();
+
+    if (bank.isEmpty && holder.isEmpty && number.isEmpty) return null;
+
+    return BankAccount(bankName: bank, accountHolder: holder, accountNumber: number);
+  }
+
+  Participant toParticipant({bool isPayer = false}) => Participant(
     id: id,
     name: name.text.trim(),
     joinTime: joinTime.value,
@@ -422,6 +555,8 @@ class _EditableParticipant {
     ateFood: ateFood.value,
     drankAlcohol: drankAlcohol.value,
     drankBeverage: drankBeverage.value,
+    isPayer: isPayer,
+    bankAccount: isPayer ? _bankAccountOrNull : null,
   );
 
   void dispose() {
@@ -431,6 +566,9 @@ class _EditableParticipant {
     ateFood.dispose();
     drankAlcohol.dispose();
     drankBeverage.dispose();
+    bankName.dispose();
+    accountHolder.dispose();
+    accountNumber.dispose();
   }
 }
 
@@ -451,86 +589,164 @@ class _ParticipantCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
+                const CircleAvatar(
+                  radius: 18,
+                  backgroundColor: AppColors.primarySoft,
+                  child: Icon(Icons.person, color: AppColors.primary, size: 20),
+                ),
+                const SizedBox(width: 10),
                 Expanded(
                   child: TextField(
                     controller: participant.name,
                     decoration: InputDecoration(
                       labelText: '이름',
-                      border: const OutlineInputBorder(),
                       errorText: participant.isValid ? null : '이름을 입력하세요',
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
                 IconButton(
-                  icon: const Icon(Icons.delete_outline),
+                  icon: const Icon(Icons.delete_outline, size: 20),
                   tooltip: '참여자 삭제',
                   onPressed: onDelete,
+                  color: AppColors.textSecondary,
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            ValueListenableBuilder<TimeOfDay?>(
-              valueListenable: participant.joinTime,
-              builder: (context, time, _) {
-                return Align(
-                  alignment: Alignment.centerLeft,
-                  child: OutlinedButton.icon(
-                    onPressed: onPickJoinTime,
-                    icon: const Icon(Icons.schedule),
-                    label: Text(
-                      time == null
-                          ? '도착 시각 (비우면 시작부터)'
-                          : '도착  ${time.format(context)}',
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: _TimeButton(
+                    notifier: participant.joinTime,
+                    icon: Icons.schedule,
+                    emptyLabel: '도착 (시작부터)',
+                    prefix: '도착',
+                    onTap: onPickJoinTime,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _TimeButton(
+                    notifier: participant.leaveTime,
+                    icon: Icons.logout,
+                    emptyLabel: '퇴장 (끝까지)',
+                    prefix: '퇴장',
+                    onTap: onPickLeaveTime,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: participant.ateFood,
+                    builder: (context, value, _) => _ToggleOption(
+                      icon: Icons.restaurant,
+                      label: '음식 섭취',
+                      selected: value,
+                      onTap: () => participant.ateFood.value = !value,
                     ),
                   ),
-                );
-              },
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: participant.drankAlcohol,
+                    builder: (context, value, _) => _ToggleOption(
+                      icon: Icons.local_bar,
+                      label: '소주·맥주',
+                      selected: value,
+                      onTap: () => participant.drankAlcohol.value = !value,
+                    ),
+                  ),
+                ),
+              ],
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 음식·음주·음료 여부를 아이콘과 함께 보여주는 선택형 버튼. 선택되면
+/// 연한 민트 배경과 초록색 아이콘, 선택되지 않으면 밝은 회색 배경으로
+/// 표시한다. 기존 체크박스와 같은 상태값(ateFood/drankAlcohol/
+/// drankBeverage)을 그대로 쓰며, 표시 방식만 바꾼 것이다.
+class _ToggleOption extends StatelessWidget {
+  const _ToggleOption({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppDimens.controlRadius),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(
+          color: selected ? AppColors.primarySoft : AppColors.inputBackground,
+          borderRadius: BorderRadius.circular(AppDimens.controlRadius),
+        ),
+        child: Column(
+          children: [
+            Icon(icon, size: 20, color: selected ? AppColors.primary : AppColors.textSecondary),
             const SizedBox(height: 4),
-            ValueListenableBuilder<TimeOfDay?>(
-              valueListenable: participant.leaveTime,
-              builder: (context, time, _) {
-                return Align(
-                  alignment: Alignment.centerLeft,
-                  child: OutlinedButton.icon(
-                    onPressed: onPickLeaveTime,
-                    icon: const Icon(Icons.logout),
-                    label: Text(
-                      time == null
-                          ? '먼저 간 경우 퇴장 시각 (비우면 끝까지)'
-                          : '퇴장  ${time.format(context)}',
-                    ),
-                  ),
-                );
-              },
-            ),
-            ValueListenableBuilder<bool>(
-              valueListenable: participant.ateFood,
-              builder: (context, value, _) => CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('음식 먹음'),
-                value: value,
-                onChanged: (checked) => participant.ateFood.value = checked ?? false,
-              ),
-            ),
-            ValueListenableBuilder<bool>(
-              valueListenable: participant.drankAlcohol,
-              builder: (context, value, _) => CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('소주·맥주 마심'),
-                value: value,
-                onChanged: (checked) =>
-                    participant.drankAlcohol.value = checked ?? false,
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                color: selected ? AppColors.primary : AppColors.textSecondary,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AddParticipantButton extends StatelessWidget {
+  const _AddParticipantButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppColors.primarySoft,
+      borderRadius: BorderRadius.circular(AppDimens.controlRadius),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppDimens.controlRadius),
+        child: const Padding(
+          padding: EdgeInsets.symmetric(vertical: 12),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.person_add_alt, color: AppColors.primary, size: 18),
+              SizedBox(width: 6),
+              Text('참여자 추가', style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w700)),
+            ],
+          ),
         ),
       ),
     );
@@ -563,7 +779,7 @@ class _PersonalOrderAssignmentCard extends StatelessWidget {
   }
 
   /// 참여자별로 배정받을 금액을 미리 계산한다. 정산 계산기
-  /// ([DemoSettlementCalculator])와 같은 방식(수량 단위로 나눈 금액을
+  /// ([FairSettlementCalculator])와 같은 방식(수량 단위로 나눈 금액을
   /// 배정 순서대로 이어 붙이는 방식)으로 계산하므로, 여기서 보여주는
   /// 금액과 실제 정산 결과가 항상 같다.
   Map<String, int> _shareByParticipant() {
@@ -583,7 +799,6 @@ class _PersonalOrderAssignmentCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final assignedQuantity = item.assignedQuantity;
     final isComplete = assignedQuantity == item.quantity;
     final hasCapacity = assignedQuantity < item.quantity;
@@ -591,15 +806,15 @@ class _PersonalOrderAssignmentCard extends StatelessWidget {
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               '${item.name} · ${_formatWon(item.price)}원 · ${item.quantity}개',
-              style: theme.textTheme.titleSmall,
+              style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.textPrimary),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             for (final participant in participants)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 2),
@@ -610,10 +825,11 @@ class _PersonalOrderAssignmentCard extends StatelessWidget {
                         participant.name.text.trim().isEmpty
                             ? '(이름 없음)'
                             : participant.name.text.trim(),
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                     IconButton(
-                      icon: const Icon(Icons.remove_circle_outline),
+                      icon: const Icon(Icons.remove_circle_outline, size: 20),
                       tooltip: '수량 줄이기',
                       onPressed: _quantityFor(participant.id) > 0
                           ? () => onDecrement(participant.id)
@@ -627,7 +843,7 @@ class _PersonalOrderAssignmentCard extends StatelessWidget {
                       ),
                     ),
                     IconButton(
-                      icon: const Icon(Icons.add_circle_outline),
+                      icon: const Icon(Icons.add_circle_outline, size: 20),
                       tooltip: '수량 늘리기',
                       onPressed: hasCapacity
                           ? () => onIncrement(participant.id)
@@ -638,9 +854,7 @@ class _PersonalOrderAssignmentCard extends StatelessWidget {
                       child: Text(
                         '${_formatWon(shares[participant.id] ?? 0)}원',
                         textAlign: TextAlign.end,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
+                        style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
                       ),
                     ),
                   ],
@@ -651,11 +865,45 @@ class _PersonalOrderAssignmentCard extends StatelessWidget {
               isComplete
                   ? '배정 완료 ($assignedQuantity/${item.quantity}개)'
                   : '배정 수량 $assignedQuantity/${item.quantity}개 — 모두 배정해야 합니다',
-              style: TextStyle(
-                color: isComplete ? theme.colorScheme.primary : theme.colorScheme.error,
-              ),
+              style: TextStyle(color: isComplete ? AppColors.primary : AppColors.error),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 도착·퇴장 시각을 고르는 작은 버튼. 값이 없으면 [emptyLabel]을 보여준다.
+class _TimeButton extends StatelessWidget {
+  const _TimeButton({
+    required this.notifier,
+    required this.icon,
+    required this.emptyLabel,
+    required this.prefix,
+    required this.onTap,
+  });
+
+  final ValueNotifier<TimeOfDay?> notifier;
+  final IconData icon;
+  final String emptyLabel;
+  final String prefix;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<TimeOfDay?>(
+      valueListenable: notifier,
+      builder: (context, time, _) => OutlinedButton.icon(
+        onPressed: onTap,
+        icon: Icon(icon, size: 18),
+        label: Text(
+          time == null ? emptyLabel : '$prefix ${time.format(context)}',
+          overflow: TextOverflow.ellipsis,
+        ),
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(0, 40),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
         ),
       ),
     );
@@ -679,39 +927,47 @@ class _SessionTimeCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final end = paidAt;
     final start = fixedStart;
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('술자리 시간', style: theme.textTheme.titleSmall),
+            const Text(
+              '술자리 시간',
+              style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+            ),
             const SizedBox(height: 8),
             if (start != null)
-              Text('시작  ${TimeOfDay.fromDateTime(start).format(context)} '
-                  '(모임방 기록)')
+              Text(
+                '시작  ${TimeOfDay.fromDateTime(start).format(context)} (모임방 기록)',
+                style: const TextStyle(color: AppColors.textPrimary),
+              )
             else
-              OutlinedButton.icon(
-                onPressed: onPickStart,
-                icon: const Icon(Icons.play_arrow),
-                label: Text(
-                  startTime == null
-                      ? '시작 시각 (비우면 가장 이른 도착)'
-                      : '시작  ${startTime!.format(context)}',
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  onPressed: onPickStart,
+                  icon: const Icon(Icons.play_arrow, size: 18),
+                  label: Text(
+                    startTime == null
+                        ? '시작 시각 (비우면 가장 이른 도착)'
+                        : '시작  ${startTime!.format(context)}',
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 40),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                  ),
                 ),
               ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 6),
             Text(
               end == null
                   ? '결제 시각이 없어 참석 시간 가중치 없이 계산합니다.'
-                  : '종료  ${TimeOfDay.fromDateTime(end).format(context)} '
-                      '(영수증 결제 시각)',
-              style: end == null
-                  ? TextStyle(color: theme.colorScheme.onSurfaceVariant)
-                  : null,
+                  : '종료  ${TimeOfDay.fromDateTime(end).format(context)} (영수증 결제 시각)',
+              style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
             ),
           ],
         ),

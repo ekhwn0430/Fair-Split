@@ -22,6 +22,13 @@ void main() {
     '저장된 영수증 상세에서 정산하기 버튼을 누르면 Gemini 재호출 없이 '
     '참여자 입력 화면으로 이동하고, 개인 주문 분류가 보존된다',
     (tester) async {
+      // 참여자 입력 화면에 결제자 선택 섹션이 추가되면서 내용이 길어져,
+      // 기본 테스트 화면(800x600)에서는 '개인 주문 배정' 섹션이 ListView
+      // 뷰포트 밖으로 밀려나 기본 Finder가 찾지 못한다
+      // (participant_input_screen_test.dart와 같은 이유·같은 해결 방식).
+      await tester.binding.setSurfaceSize(const Size(1080, 2400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
       // testWidgets 안에서는 가짜 비동기(FakeAsync) 타이머가 돌기 때문에,
       // 실제 파일 I/O 같은 진짜 비동기 작업은 tester.runAsync()로 감싸야
       // Future가 끝까지 진행된다. 감싸지 않으면 awai가 영영 끝나지 않는다
@@ -92,7 +99,7 @@ void main() {
       // 술자리 시간 카드·퇴장 시각 버튼이 추가돼 섹션이 첫 화면 아래에 있으므로
       // 스크롤해서 찾는다(ListView는 화면에 보이는 부분만 그린다).
       await tester.scrollUntilVisible(
-        find.text('개인 주문 배정'),
+        find.text('개인 주문·고가 주류 배정'),
         300,
         scrollable: find
             .descendant(
@@ -101,7 +108,7 @@ void main() {
             )
             .first,
       );
-      expect(find.text('개인 주문 배정'), findsOneWidget);
+      expect(find.text('개인 주문·고가 주류 배정'), findsOneWidget);
       // push된 화면 아래에 이전 상세 화면도 여전히 남아 있으므로, 새 화면
       // 안으로 범위를 좁혀서 찾는다.
       expect(
@@ -162,7 +169,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(ParticipantInputScreen),
-          matching: find.text('참여자'),
+          matching: find.text('누구와 함께했나요?'),
         ),
         findsOneWidget,
       );

@@ -47,6 +47,11 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
 
+    // AI가 분석한 항목은 기본적으로 접혀 있으므로, 먼저 '수정'을 눌러
+    // 상세 입력창을 펼친다.
+    await tester.tap(find.byTooltip('수정'));
+    await tester.pump();
+
     // 초기 단가는 18000(= 18000원 / 수량 1)이고, 줄 합계·항목 합계 모두
     // 18,000원이다.
     expect(find.text('줄 합계 18,000원'), findsOneWidget);

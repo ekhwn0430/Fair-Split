@@ -54,10 +54,12 @@ class _GuestJoinScreenState extends State<GuestJoinScreen> {
       final meetingDoc = query.docs.first;
 
       await _db.collection('meetings').doc(meetingDoc.id).update({
+        'memberIds': FieldValue.arrayUnion([guestId]),
         'members.$guestId': {
           'name': '$name (게스트)',
           'joinedAt': FieldValue.serverTimestamp(),
-          'arrivedAt': FieldValue.serverTimestamp(),
+          // 도착 시각은 모임방의 '도착했어요!' 버튼을 누를 때 기록한다.
+          'arrivedAt': null,
           'drinkAlcohol': false,
           'eatFood': true,
           'isGuest': true,

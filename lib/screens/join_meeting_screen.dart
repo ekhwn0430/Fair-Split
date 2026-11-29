@@ -49,10 +49,13 @@ class _JoinMeetingScreenState extends State<JoinMeetingScreen> {
       final meetingDoc = query.docs.first;
 
       await _db.collection('meetings').doc(meetingDoc.id).update({
-        'members.${user!.uid}': {
+        'memberIds': FieldValue.arrayUnion([user!.uid]),
+        'members.${user.uid}': {
           'name': profile!['name'],
           'joinedAt': FieldValue.serverTimestamp(),
-          'arrivedAt': FieldValue.serverTimestamp(),
+          // 도착 시각은 모임방의 '도착했어요!' 버튼을 누를 때 기록한다.
+          // 코드로 미리 들어온 사람의 참석 시간이 길게 잡히지 않게 한다.
+          'arrivedAt': null,
           'drinkAlcohol': false,
           'eatFood': true,
         }

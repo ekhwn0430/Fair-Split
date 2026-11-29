@@ -159,9 +159,8 @@ meetings/{meetingId}
 ---
 
 ## 남은 작업
-- 송금 요청·송금 완료 체크 및 실시간 동기화
-- 정산 결과·영수증 항목 Firestore 저장(모임 이력)
 - 정산 결과 공유(카카오톡 등)
+- 토스 송금 화면 연결(딥링크, 실기기 확인 필요)
 - 1차·2차 영수증 분리 정산
 - Firestore 보안 규칙
 - 영수증 인식 정확도·정산 정확도 평가
@@ -178,3 +177,28 @@ meetings/{meetingId}
 lib/screens/payment_screen.dart - 송금 현황 화면
 lib/screens/meeting_history_screen.dart - 모임 이력 화면
 lib/widgets/bouncy_button.dart - 바운스 버튼 위젯
+
+## 2026-11-29 통합 (엄기환)
+- 상혁 `master`(송금 현황·모임 이력·애니메이션)와 지인 `feature/receipt-input-ui-final`(새 UI·Gemini 폴백·송금 팝업)을 main 기준으로 합침
+- 정산 결과 화면을 임시 계산기(DemoSettlementCalculator)에서 FairSettlementCalculator로 교체: 시간 가중, 할인 배분, 100원 단위 + 룰렛, 예외 차단, 계산 근거 표시
+- 참여자 입력 화면에 술자리 시작·퇴장 시각, 고가 주류 주문자 배정 복구 / 음료수는 개인 주문으로 개수만큼 배정
+- 모임방에서 정산하면 참여자 기록과 총무 계좌(회원가입 정보)가 자동으로 채워짐
+- 송금 하나로 통합: 정산 결과를 `meetings/{id}.settlement`에 저장, 참여자는 모임방의 '내 정산 금액 · 송금하기'에서 금액·계좌 확인 후 송금 완료 체크, `members.{id}.isPaid`로 모든 폰에 실시간 반영
+- 모임 이력은 `memberIds`로 내 모임만 서버에서 조회(전체 모임 다운로드 제거)
+- 코드로 참여할 때가 아니라 '도착했어요!'를 누를 때 도착 시각 기록
+- 홈에 '영수증으로 바로 정산'(모임 없이 정산) 추가
+
+### Firestore 필드 추가
+```
+meetings/{meetingId}
+  - memberIds: List<String>          # 참여자 uid·게스트 id
+  - settlement:
+      total, amounts{id: 금액}, names{id: 이름},
+      payerId, payerName, bankName, accountHolder, accountNumber,
+      roundingUnit, remainder, remainderPayerId, createdAt
+  - members.{id}.isPaid / paidAt
+```
+
+### 작업 규칙
+- 작업 시작 전 `git pull origin main` 후 `git checkout -b feature/작업명` (main에서 브랜치 생성)
+- 예전 브랜치(master, feature/receipt-input-ui*) 위에서 작업하지 않기

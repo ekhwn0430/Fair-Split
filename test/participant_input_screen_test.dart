@@ -23,8 +23,8 @@ void main() {
   testWidgets(
     '개인 주문 수량이 다 배정되지 않으면 정산을 진행할 수 없고, 다 배정하면 진행할 수 있다',
     (tester) async {
-      // 기본 테스트 화면(800x600)보다 내용이 길어 '정산하기' 버튼이 ListView
-      // 뷰포트 밖으로 밀려나면 기본 Finder가 찾지 못한다. 화면을 충분히
+      // 기본 테스트 화면(800x600)보다 내용이 길어 '정산 결과 확인하기' 버튼이
+      // ListView 뷰포트 밖으로 밀려나면 기본 Finder가 찾지 못한다. 화면을 충분히
       // 키워 스크롤 없이 모든 위젯이 뷰포트 안에 들어오게 한다.
       await tester.binding.setSurfaceSize(const Size(1080, 2400));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -63,7 +63,7 @@ void main() {
       await tester.pump();
 
       FilledButton findSettleButton() => tester.widget<FilledButton>(
-        find.ancestor(of: find.text('정산하기'), matching: find.byType(FilledButton)),
+        find.ancestor(of: find.text('정산 결과 확인하기'), matching: find.byType(FilledButton)),
       );
 
       // 아직 아무도 배정하지 않았으므로 비활성화되고, 안내 문구가 보인다.
@@ -98,7 +98,7 @@ void main() {
       expect(find.text('4,500원'), findsOneWidget);
       expect(find.text('9,000원'), findsOneWidget);
 
-      await tester.tap(find.text('정산하기'));
+      await tester.tap(find.text('정산 결과 확인하기'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
@@ -186,7 +186,7 @@ void main() {
     await tester.pump();
 
     FilledButton findSettleButton() => tester.widget<FilledButton>(
-      find.ancestor(of: find.text('정산하기'), matching: find.byType(FilledButton)),
+      find.ancestor(of: find.text('정산 결과 확인하기'), matching: find.byType(FilledButton)),
     );
 
     expect(findSettleButton().onPressed, isNull);
@@ -234,7 +234,7 @@ void main() {
     await tester.pump();
 
     FilledButton findSettleButton() => tester.widget<FilledButton>(
-      find.ancestor(of: find.text('정산하기'), matching: find.byType(FilledButton)),
+      find.ancestor(of: find.text('정산 결과 확인하기'), matching: find.byType(FilledButton)),
     );
 
     expect(findSettleButton().onPressed, isNotNull);
