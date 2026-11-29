@@ -17,6 +17,12 @@ import 'package:http/testing.dart';
 
 void main() {
   testWidgets('영수증 업로드부터 수정 화면까지 전체 흐름', (tester) async {
+    // 업로드 화면이 카드형 디자인으로 바뀌면서 하단 안내 문구가 기본 테스트
+    // 화면(800x600) 아래로 밀려났다. ListView는 화면 밖 위젯을 만들지 않아
+    // 문구를 찾지 못하므로, 휴대폰 크기로 화면을 키운다.
+    await tester.binding.setSurfaceSize(const Size(1080, 2400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
     // 실제 파일 I/O는 FakeAsync 안에서 끝나지 않으므로 runAsync로 감싼다.
     // 감싸지 않으면 이 await가 영영 끝나지 않아 10분 타임아웃이 난다.
     final tempImage = (await tester.runAsync(

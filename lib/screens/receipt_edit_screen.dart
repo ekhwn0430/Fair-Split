@@ -601,7 +601,8 @@ class _Summary extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  const Text('영수증 총액', style: TextStyle(color: AppColors.textSecondary)),
+                  // 아래 금액은 항목들을 더한 값이다. 영수증 총액은 위 입력칸에 따로 있다.
+                  const Text('항목 합계', style: TextStyle(color: AppColors.textSecondary)),
                   Flexible(
                     child: Text(
                       '${_formatWon(itemsTotal)}원',
