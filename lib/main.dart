@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'screens/receipt_upload_screen.dart';
 import 'services/gemini_receipt_service.dart';
 import 'services/receipt_storage_service.dart';
+import 'theme/app_theme.dart';
 
 /// 실행 시 `--dart-define=GEMINI_API_KEY=발급받은키`로 전달한다.
 const _geminiApiKey = String.fromEnvironment('GEMINI_API_KEY');
@@ -18,9 +19,9 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Fair Split',
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
-      ),
+      theme: AppTheme.themeData,
+      // 시연용 화면이라 디버그 배너를 띄우지 않는다.
+      debugShowCheckedModeBanner: false,
       home: _geminiApiKey.isEmpty
           ? const _MissingApiKeyScreen()
           : ReceiptUploadScreen(

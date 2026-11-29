@@ -93,7 +93,7 @@ void main() {
     );
 
     // 2. 갤러리 버튼을 누르면 이미지를 선택하고, Gemini 전송 동의 안내가 뜬다.
-    await tester.tap(find.text('갤러리'));
+    await tester.tap(find.text('갤러리에서 가져오기'));
     await tester.pump();
     expect(find.text('영수증 이미지 전송 안내'), findsOneWidget);
 

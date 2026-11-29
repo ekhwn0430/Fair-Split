@@ -108,7 +108,7 @@ void main() {
         ),
       );
 
-      await tester.tap(find.text('갤러리'));
+      await tester.tap(find.text('갤러리에서 가져오기'));
       await tester.pump();
 
       expect(find.text('영수증 이미지 전송 안내'), findsOneWidget);
@@ -168,7 +168,7 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('갤러리'));
+    await tester.tap(find.text('갤러리에서 가져오기'));
     await tester.pump();
     await tester.tap(find.text('동의하고 분석'));
     await tester.pump();

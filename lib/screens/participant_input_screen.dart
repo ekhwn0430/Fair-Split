@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../models/settlement_models.dart';
+import '../theme/app_theme.dart';
+import '../widgets/payer_account_section.dart';
+import '../widgets/settlement_step_indicator.dart';
 import 'settlement_result_screen.dart';
 
 /// 참여자를 입력하고, 개인 주문 항목을 참여자에게 배정하는 화면.
@@ -19,6 +22,10 @@ class ParticipantInputScreen extends StatefulWidget {
 class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
   final List<_EditableParticipant> _participants = [];
   late List<SettlementItem> _items;
+
+  /// 결제자로 선택된 참여자의 id. 선택하지 않아도(null) 정산은 그대로
+  /// 진행할 수 있다(그 경우 정산 결과 화면에서 송금 기능만 쓸 수 없다).
+  String? _payerId;
 
   @override
   void initState() {
@@ -59,6 +66,10 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
             ],
           ),
       ];
+      // 결제자로 선택돼 있던 참여자가 삭제되면 결제자 선택도 함께 해제한다.
+      if (_payerId == participant.id) {
+        _payerId = null;
+      }
     });
   }
 
@@ -155,7 +166,9 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
   }
 
   void _goToResult() {
-    final participants = [for (final p in _participants) p.toParticipant()];
+    final participants = [
+      for (final p in _participants) p.toParticipant(isPayer: p.id == _payerId),
+    ];
 
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -173,13 +186,20 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
     final personalOrderItems = _personalOrderItems;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('참여자 입력')),
+      appBar: AppBar(),
       body: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(
+            AppDimens.screenPadding,
+            0,
+            AppDimens.screenPadding,
+            16,
+          ),
           children: [
-            Text('참여자', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
+            const SettlementStepIndicator(currentStep: SettlementStep.participants),
+            const SizedBox(height: 12),
+            const Text('누구와 함께했나요?', style: AppTextStyles.screenTitle),
+            const SizedBox(height: 16),
             for (final participant in _participants)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
@@ -191,23 +211,72 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
                   onPickJoinTime: () => _pickJoinTime(participant),
                 ),
               ),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: _addParticipant,
-                icon: const Icon(Icons.person_add_alt),
-                label: const Text('참여자 추가'),
+            _AddParticipantButton(onTap: _addParticipant),
+            const SizedBox(height: 20),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '결제자 선택 (선택)',
+                      style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      '영수증을 먼저 결제한 사람을 선택하면, 정산 결과 화면에서 나머지'
+                      ' 참여자가 그 사람에게 송금할 수 있도록 안내합니다. 선택하지 않아도'
+                      ' 정산은 그대로 진행할 수 있습니다.',
+                      style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final participant in _participants)
+                          ChoiceChip(
+                            label: Text(
+                              participant.name.text.trim().isEmpty
+                                  ? '(이름 없음)'
+                                  : participant.name.text.trim(),
+                            ),
+                            selected: _payerId == participant.id,
+                            onSelected: (selected) {
+                              setState(() => _payerId = selected ? participant.id : null);
+                            },
+                          ),
+                      ],
+                    ),
+                    if (_payerId != null) ...[
+                      const SizedBox(height: 12),
+                      PayerAccountSection(
+                        bankNameController: _participants
+                            .firstWhere((p) => p.id == _payerId)
+                            .bankName,
+                        accountHolderController: _participants
+                            .firstWhere((p) => p.id == _payerId)
+                            .accountHolder,
+                        accountNumberController: _participants
+                            .firstWhere((p) => p.id == _payerId)
+                            .accountNumber,
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ),
             if (personalOrderItems.isNotEmpty) ...[
-              const SizedBox(height: 24),
-              Text('개인 주문 배정', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 20),
+              const Text(
+                '개인 주문 배정',
+                style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+              ),
               const SizedBox(height: 4),
-              Text(
+              const Text(
                 '아래 항목은 분담하지 않고, 수량만큼 담당 참여자에게 나눠 부담합니다.',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
+                style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
               ),
               const SizedBox(height: 8),
               for (final item in personalOrderItems)
@@ -228,7 +297,7 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
                   child: Text(
                     '수량이 다 배정되지 않은 개인 주문이 있습니다. '
                     '모든 개인 주문의 수량을 참여자에게 전부 배정해야 정산을 진행할 수 있습니다.',
-                    style: TextStyle(color: Theme.of(context).colorScheme.error),
+                    style: const TextStyle(color: AppColors.error),
                   ),
                 ),
             ],
@@ -238,12 +307,12 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(
                   '참여자를 1명 이상 추가하고 이름을 입력해야 다음 단계로 이동할 수 있습니다.',
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  style: const TextStyle(color: AppColors.error),
                 ),
               ),
             FilledButton(
               onPressed: _isValid ? _goToResult : null,
-              child: const Text('정산하기'),
+              child: const Text('정산 결과 확인하기'),
             ),
           ],
         ),
@@ -259,7 +328,10 @@ class _EditableParticipant {
       joinTime = ValueNotifier<TimeOfDay?>(null),
       ateFood = ValueNotifier<bool>(true),
       drankAlcohol = ValueNotifier<bool>(false),
-      drankBeverage = ValueNotifier<bool>(false);
+      drankBeverage = ValueNotifier<bool>(false),
+      bankName = TextEditingController(),
+      accountHolder = TextEditingController(),
+      accountNumber = TextEditingController();
 
   final String id;
   final TextEditingController name;
@@ -267,6 +339,12 @@ class _EditableParticipant {
   final ValueNotifier<bool> ateFood;
   final ValueNotifier<bool> drankAlcohol;
   final ValueNotifier<bool> drankBeverage;
+
+  /// 결제자로 선택됐을 때만 화면에 보여주는 임시 계좌 정보 입력칸
+  /// (PayerAccountSection). 결제자가 아니면 값이 비어 있어도 무방하다.
+  final TextEditingController bankName;
+  final TextEditingController accountHolder;
+  final TextEditingController accountNumber;
 
   bool get isValid => name.text.trim().isNotEmpty;
 
@@ -278,13 +356,28 @@ class _EditableParticipant {
     drankBeverage.addListener(listener);
   }
 
-  Participant toParticipant() => Participant(
+  /// 셀 중 하나라도 입력돼 있으면 [BankAccount]를 만들어 돌려준다. 전부
+  /// 비어 있으면 계좌 정보가 없는 것으로 보고 null을 돌려준다(계좌 정보가
+  /// 없어도 정산은 그대로 진행할 수 있어야 한다).
+  BankAccount? get _bankAccountOrNull {
+    final bank = bankName.text.trim();
+    final holder = accountHolder.text.trim();
+    final number = accountNumber.text.trim();
+
+    if (bank.isEmpty && holder.isEmpty && number.isEmpty) return null;
+
+    return BankAccount(bankName: bank, accountHolder: holder, accountNumber: number);
+  }
+
+  Participant toParticipant({bool isPayer = false}) => Participant(
     id: id,
     name: name.text.trim(),
     joinTime: joinTime.value,
     ateFood: ateFood.value,
     drankAlcohol: drankAlcohol.value,
     drankBeverage: drankBeverage.value,
+    isPayer: isPayer,
+    bankAccount: isPayer ? _bankAccountOrNull : null,
   );
 
   void dispose() {
@@ -293,6 +386,9 @@ class _EditableParticipant {
     ateFood.dispose();
     drankAlcohol.dispose();
     drankBeverage.dispose();
+    bankName.dispose();
+    accountHolder.dispose();
+    accountNumber.dispose();
   }
 }
 
@@ -311,31 +407,36 @@ class _ParticipantCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
+                const CircleAvatar(
+                  radius: 18,
+                  backgroundColor: AppColors.primarySoft,
+                  child: Icon(Icons.person, color: AppColors.primary, size: 20),
+                ),
+                const SizedBox(width: 10),
                 Expanded(
                   child: TextField(
                     controller: participant.name,
                     decoration: InputDecoration(
                       labelText: '이름',
-                      border: const OutlineInputBorder(),
                       errorText: participant.isValid ? null : '이름을 입력하세요',
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
                 IconButton(
-                  icon: const Icon(Icons.delete_outline),
+                  icon: const Icon(Icons.delete_outline, size: 20),
                   tooltip: '참여자 삭제',
                   onPressed: onDelete,
+                  color: AppColors.textSecondary,
                 ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             ValueListenableBuilder<TimeOfDay?>(
               valueListenable: participant.joinTime,
               builder: (context, time, _) {
@@ -343,46 +444,137 @@ class _ParticipantCard extends StatelessWidget {
                   alignment: Alignment.centerLeft,
                   child: OutlinedButton.icon(
                     onPressed: onPickJoinTime,
-                    icon: const Icon(Icons.schedule),
+                    icon: const Icon(Icons.schedule, size: 18),
                     label: Text(
                       time == null
                           ? '참여 시간 선택 (선택)'
                           : '참여 시간  ${time.format(context)}',
                     ),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 40),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                    ),
                   ),
                 );
               },
             ),
-            ValueListenableBuilder<bool>(
-              valueListenable: participant.ateFood,
-              builder: (context, value, _) => CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('음식 섭취'),
-                value: value,
-                onChanged: (checked) => participant.ateFood.value = checked ?? false,
-              ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: participant.ateFood,
+                    builder: (context, value, _) => _ToggleOption(
+                      icon: Icons.restaurant,
+                      label: '음식 섭취',
+                      selected: value,
+                      onTap: () => participant.ateFood.value = !value,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: participant.drankAlcohol,
+                    builder: (context, value, _) => _ToggleOption(
+                      icon: Icons.local_bar,
+                      label: '음주 여부',
+                      selected: value,
+                      onTap: () => participant.drankAlcohol.value = !value,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: participant.drankBeverage,
+                    builder: (context, value, _) => _ToggleOption(
+                      icon: Icons.local_cafe,
+                      label: '음료수 섭취',
+                      selected: value,
+                      onTap: () => participant.drankBeverage.value = !value,
+                    ),
+                  ),
+                ),
+              ],
             ),
-            ValueListenableBuilder<bool>(
-              valueListenable: participant.drankAlcohol,
-              builder: (context, value, _) => CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('음주 여부'),
-                value: value,
-                onChanged: (checked) =>
-                    participant.drankAlcohol.value = checked ?? false,
-              ),
-            ),
-            ValueListenableBuilder<bool>(
-              valueListenable: participant.drankBeverage,
-              builder: (context, value, _) => CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('음료수 섭취'),
-                value: value,
-                onChanged: (checked) =>
-                    participant.drankBeverage.value = checked ?? false,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 음식·음주·음료 여부를 아이콘과 함께 보여주는 선택형 버튼. 선택되면
+/// 연한 민트 배경과 초록색 아이콘, 선택되지 않으면 밝은 회색 배경으로
+/// 표시한다. 기존 체크박스와 같은 상태값(ateFood/drankAlcohol/
+/// drankBeverage)을 그대로 쓰며, 표시 방식만 바꾼 것이다.
+class _ToggleOption extends StatelessWidget {
+  const _ToggleOption({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppDimens.controlRadius),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(
+          color: selected ? AppColors.primarySoft : AppColors.inputBackground,
+          borderRadius: BorderRadius.circular(AppDimens.controlRadius),
+        ),
+        child: Column(
+          children: [
+            Icon(icon, size: 20, color: selected ? AppColors.primary : AppColors.textSecondary),
+            const SizedBox(height: 4),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                color: selected ? AppColors.primary : AppColors.textSecondary,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AddParticipantButton extends StatelessWidget {
+  const _AddParticipantButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppColors.primarySoft,
+      borderRadius: BorderRadius.circular(AppDimens.controlRadius),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppDimens.controlRadius),
+        child: const Padding(
+          padding: EdgeInsets.symmetric(vertical: 12),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.person_add_alt, color: AppColors.primary, size: 18),
+              SizedBox(width: 6),
+              Text('참여자 추가', style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w700)),
+            ],
+          ),
         ),
       ),
     );
@@ -435,7 +627,6 @@ class _PersonalOrderAssignmentCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final assignedQuantity = item.assignedQuantity;
     final isComplete = assignedQuantity == item.quantity;
     final hasCapacity = assignedQuantity < item.quantity;
@@ -443,15 +634,15 @@ class _PersonalOrderAssignmentCard extends StatelessWidget {
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               '${item.name} · ${_formatWon(item.price)}원 · ${item.quantity}개',
-              style: theme.textTheme.titleSmall,
+              style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.textPrimary),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             for (final participant in participants)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 2),
@@ -462,10 +653,11 @@ class _PersonalOrderAssignmentCard extends StatelessWidget {
                         participant.name.text.trim().isEmpty
                             ? '(이름 없음)'
                             : participant.name.text.trim(),
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                     IconButton(
-                      icon: const Icon(Icons.remove_circle_outline),
+                      icon: const Icon(Icons.remove_circle_outline, size: 20),
                       tooltip: '수량 줄이기',
                       onPressed: _quantityFor(participant.id) > 0
                           ? () => onDecrement(participant.id)
@@ -479,7 +671,7 @@ class _PersonalOrderAssignmentCard extends StatelessWidget {
                       ),
                     ),
                     IconButton(
-                      icon: const Icon(Icons.add_circle_outline),
+                      icon: const Icon(Icons.add_circle_outline, size: 20),
                       tooltip: '수량 늘리기',
                       onPressed: hasCapacity
                           ? () => onIncrement(participant.id)
@@ -490,9 +682,7 @@ class _PersonalOrderAssignmentCard extends StatelessWidget {
                       child: Text(
                         '${_formatWon(shares[participant.id] ?? 0)}원',
                         textAlign: TextAlign.end,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
+                        style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
                       ),
                     ),
                   ],
@@ -503,9 +693,7 @@ class _PersonalOrderAssignmentCard extends StatelessWidget {
               isComplete
                   ? '배정 완료 ($assignedQuantity/${item.quantity}개)'
                   : '배정 수량 $assignedQuantity/${item.quantity}개 — 모두 배정해야 합니다',
-              style: TextStyle(
-                color: isComplete ? theme.colorScheme.primary : theme.colorScheme.error,
-              ),
+              style: TextStyle(color: isComplete ? AppColors.primary : AppColors.error),
             ),
           ],
         ),

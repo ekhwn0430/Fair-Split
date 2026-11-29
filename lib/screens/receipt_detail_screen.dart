@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/settlement_models.dart';
 import '../services/gemini_receipt_service.dart';
 import '../services/receipt_storage_service.dart';
+import '../theme/app_theme.dart';
 import 'participant_input_screen.dart';
 
 /// 저장된 영수증의 원본 사진과 분석 결과를 보여주는 화면.
@@ -82,12 +83,9 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final analysis = widget.receipt.analysis;
-    final theme = Theme.of(context);
     final imageFile = widget.receipt.imageFile;
-    final itemsTotal = analysis.items.fold<int>(
-      0,
-      (sum, item) => sum + item.price,
-    );
+    final itemsTotal = analysis.items.fold<int>(0, (sum, item) => sum + item.price);
+    final date = analysis.paidAt ?? widget.receipt.savedAt;
 
     return Scaffold(
       appBar: AppBar(
@@ -102,71 +100,110 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
       ),
       body: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(
+            AppDimens.screenPadding,
+            16,
+            AppDimens.screenPadding,
+            16,
+          ),
           children: [
+            _SummaryCard(date: date, total: analysis.totalAmount ?? itemsTotal),
+            const SizedBox(height: 16),
             if (imageFile != null)
               ClipRRect(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(AppDimens.cardRadius),
                 child: Image.file(imageFile),
               )
             else
               Container(
-                height: 120,
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(vertical: 24),
                 decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(8),
+                  color: AppColors.cardBackground,
+                  borderRadius: BorderRadius.circular(AppDimens.cardRadius),
                 ),
-                alignment: Alignment.center,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                child: const Column(
                   children: [
-                    Icon(Icons.edit_note, color: theme.colorScheme.onSurfaceVariant),
-                    const SizedBox(width: 8),
-                    Text(
-                      '직접 입력한 영수증',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
+                    Icon(Icons.edit_note, color: AppColors.textSecondary, size: 32),
+                    SizedBox(height: 8),
+                    Text('직접 입력한 영수증', style: TextStyle(color: AppColors.textSecondary)),
                   ],
                 ),
               ),
             const SizedBox(height: 16),
-            if (analysis.paidAt != null) ...[
-              Text(
-                '결제 시각  ${_formatDateTime(analysis.paidAt!)}',
-                style: theme.textTheme.bodyMedium,
+            const Text('주문 내역', style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+            const SizedBox(height: 8),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  children: [
+                    for (var i = 0; i < analysis.items.length; i++) ...[
+                      _ReadOnlyItemRow(item: analysis.items[i]),
+                      if (i != analysis.items.length - 1) const Divider(height: 20),
+                    ],
+                    const Divider(height: 24),
+                    _AmountRow(label: '항목 합계', amount: itemsTotal),
+                    if (analysis.totalAmount != null) ...[
+                      const SizedBox(height: 4),
+                      _AmountRow(label: '영수증 총액', amount: analysis.totalAmount!, emphasize: true),
+                    ],
+                  ],
+                ),
               ),
-              const SizedBox(height: 12),
-            ],
-            for (final item in analysis.items) ...[
-              _ReadOnlyItemRow(item: item),
-              const SizedBox(height: 12),
-            ],
-            const Divider(),
-            _AmountRow(label: '항목 합계', amount: itemsTotal),
-            if (analysis.totalAmount != null)
-              _AmountRow(label: '영수증 총액', amount: analysis.totalAmount!),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: _isDeleting ? null : _settleWithThisReceipt,
-              icon: const Icon(Icons.calculate_outlined),
-              label: const Text('이 영수증으로 정산하기'),
             ),
             if (_errorMessage != null) ...[
               const SizedBox(height: 16),
               Text(
                 _errorMessage!,
-                style: TextStyle(color: theme.colorScheme.error),
+                style: const TextStyle(color: AppColors.error),
                 textAlign: TextAlign.center,
               ),
             ],
             if (_isDeleting) ...[
               const SizedBox(height: 16),
-              const Center(child: CircularProgressIndicator()),
+              const Center(child: CircularProgressIndicator(color: AppColors.primary)),
             ],
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              onPressed: _isDeleting ? null : _settleWithThisReceipt,
+              icon: const Icon(Icons.calculate_outlined),
+              label: const Text('이 영수증으로 정산하기'),
+            ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _SummaryCard extends StatelessWidget {
+  const _SummaryCard({required this.date, required this.total});
+
+  final DateTime date;
+  final int total;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppColors.primary,
+        borderRadius: BorderRadius.circular(AppDimens.cardRadius),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(_formatDateTime(date), style: TextStyle(color: Colors.white.withValues(alpha: 0.85))),
+          const SizedBox(height: 6),
+          Text(
+            '${_formatWon(total)}원',
+            style: AppTextStyles.amountLarge.copyWith(color: Colors.white),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
       ),
     );
   }
@@ -179,8 +216,6 @@ class _ReadOnlyItemRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -188,35 +223,43 @@ class _ReadOnlyItemRow extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(item.name, style: theme.textTheme.bodyLarge),
+              Text(
+                item.name,
+                style: const TextStyle(color: AppColors.textPrimary),
+                overflow: TextOverflow.ellipsis,
+              ),
               Text(
                 '수량 ${item.quantity} · ${item.category.label}',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+                style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
               ),
             ],
           ),
         ),
-        Text('${_formatWon(item.price)}원'),
+        Text('${_formatWon(item.price)}원', style: const TextStyle(color: AppColors.textPrimary)),
       ],
     );
   }
 }
 
 class _AmountRow extends StatelessWidget {
-  const _AmountRow({required this.label, required this.amount});
+  const _AmountRow({required this.label, required this.amount, this.emphasize = false});
 
   final String label;
   final int amount;
+  final bool emphasize;
 
   @override
   Widget build(BuildContext context) {
+    final style = TextStyle(
+      color: AppColors.textPrimary,
+      fontWeight: emphasize ? FontWeight.w700 : FontWeight.w400,
+    );
+
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [Text(label), Text('${_formatWon(amount)}원')],
+        children: [Text(label, style: style), Text('${_formatWon(amount)}원', style: style)],
       ),
     );
   }

@@ -200,6 +200,31 @@ ReceiptItemCategory _toGeminiCategory(ItemCategory category) {
   }
 }
 
+/// 결제자의 계좌 정보.
+///
+/// 다른 팀원이 구현한 회원가입 화면에서 이미 은행명·예금주·계좌번호를
+/// 입력받으므로, 이 프로젝트는 그 값을 외부에서 그대로 전달받아 담는
+/// 평범한 데이터 모양만 정의한다(회원가입·계좌 등록 기능을 다시 만들지
+/// 않는다). 계좌번호는 은행마다 자릿수·구분자가 달라 문자열로만 다룬다.
+class BankAccount {
+  const BankAccount({
+    required this.bankName,
+    required this.accountHolder,
+    required this.accountNumber,
+  });
+
+  final String bankName;
+  final String accountHolder;
+  final String accountNumber;
+
+  /// 은행명·예금주·계좌번호가 모두 채워져 있어야 실제로 쓸 수 있는
+  /// 계좌 정보로 본다. 하나라도 비어 있으면 "미등록"으로 취급한다.
+  bool get isComplete =>
+      bankName.trim().isNotEmpty &&
+      accountHolder.trim().isNotEmpty &&
+      accountNumber.trim().isNotEmpty;
+}
+
 /// 정산에 참여하는 사람 한 명.
 ///
 /// 1차 모임 하나만 다루는 MVP 버전이라 모임 구분 없이 참여자 한 명당
@@ -212,6 +237,8 @@ class Participant {
     this.ateFood = true,
     this.drankAlcohol = false,
     this.drankBeverage = false,
+    this.isPayer = false,
+    this.bankAccount,
   });
 
   final String id;
@@ -220,6 +247,16 @@ class Participant {
   final bool ateFood;
   final bool drankAlcohol;
   final bool drankBeverage;
+
+  /// 영수증을 먼저 결제한 사람인지. 정산 결과 화면에서 송금 대상(받는
+  /// 사람)을 정하는 기준으로만 쓰이고, [DemoSettlementCalculator]의
+  /// 계산식에는 영향을 주지 않는다.
+  final bool isPayer;
+
+  /// 결제자의 계좌 정보. 결제자가 아니면 보통 null이고, 결제자라도 아직
+  /// 입력하지 않았으면 null일 수 있다(계좌 정보가 없어도 정산 자체는
+  /// 가능해야 한다).
+  final BankAccount? bankAccount;
 }
 
 /// 참여자 한 명의 정산 결과 상세.

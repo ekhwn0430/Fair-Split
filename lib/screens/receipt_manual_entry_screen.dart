@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/settlement_models.dart';
+import '../theme/app_theme.dart';
+import '../widgets/settlement_step_indicator.dart';
 
 /// 영수증 사진 없이 메뉴를 직접 입력해 정산 품목을 만드는 화면.
 ///
@@ -70,85 +72,49 @@ class _ReceiptManualEntryScreenState extends State<ReceiptManualEntryScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('직접 입력')),
+      appBar: AppBar(),
+      // LayoutBuilder·Column 구조는 키보드가 올라와도 하단 합계·버튼 바가
+      // 가려지지 않게 하는 기존 방식을 그대로 유지한다.
       body: LayoutBuilder(
         builder: (context, constraints) => Column(
           children: [
             Expanded(
-              child: _items.isEmpty
-                  ? const Center(child: Text('항목을 추가해 주세요.'))
-                  : ListView.separated(
-                      padding: const EdgeInsets.all(16),
-                      itemCount: _items.length,
-                      separatorBuilder: (_, _) => const Divider(height: 24),
-                      itemBuilder: (context, index) {
-                        final item = _items[index];
-                        return _ManualItemRow(
-                          item: item,
-                          onDelete: _items.length > 1
-                              ? () => _removeItem(item)
-                              : null,
-                        );
-                      },
-                    ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: _addItem,
-                  icon: const Icon(Icons.add),
-                  label: const Text('항목 추가'),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(
+                  AppDimens.screenPadding,
+                  0,
+                  AppDimens.screenPadding,
+                  16,
                 ),
+                children: [
+                  const SettlementStepIndicator(currentStep: SettlementStep.receipt),
+                  const SizedBox(height: 12),
+                  const Text('무엇을 주문했나요?', style: AppTextStyles.screenTitle),
+                  const SizedBox(height: 16),
+                  if (_items.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 32),
+                      child: Center(
+                        child: Text('항목을 추가해 주세요.', style: TextStyle(color: AppColors.textSecondary)),
+                      ),
+                    )
+                  else
+                    for (final item in _items) ...[
+                      _ManualItemCard(
+                        item: item,
+                        onDelete: _items.length > 1 ? () => _removeItem(item) : null,
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                  _AddItemButton(onTap: _addItem),
+                ],
               ),
             ),
-            ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: constraints.maxHeight / 2),
-              child: Material(
-                elevation: 4,
-                child: SafeArea(
-                  top: false,
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _AmountRow(label: '항목 합계', amount: _itemsTotal),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _totalText,
-                          keyboardType: TextInputType.number,
-                          textAlign: TextAlign.end,
-                          inputFormatters: _amountInputFormatters,
-                          decoration: InputDecoration(
-                            labelText: '영수증 총액 (선택)',
-                            suffixText: '원',
-                            border: const OutlineInputBorder(),
-                            helperText: _totalAmount == null
-                                ? '총액을 입력하면 항목 합계와 비교합니다.'
-                                : null,
-                            helperMaxLines: 2,
-                          ),
-                        ),
-                        if (_totalAmount != null &&
-                            _totalAmount != _itemsTotal) ...[
-                          const SizedBox(height: 8),
-                          _MismatchWarning(
-                            difference: (_totalAmount! - _itemsTotal).abs(),
-                          ),
-                        ],
-                        const SizedBox(height: 12),
-                        FilledButton(
-                          onPressed: _isValid ? _confirm : null,
-                          child: const Text('다음'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+            _BottomBar(
+              itemsTotal: _itemsTotal,
+              totalText: _totalText,
+              totalAmount: _totalAmount,
+              onConfirm: _isValid ? _confirm : null,
             ),
           ],
         ),
@@ -189,6 +155,19 @@ class _ManualItem {
     category.addListener(listener);
   }
 
+  /// +/- 버튼으로 수량을 바꾼다. 기존처럼 직접 숫자를 입력해도 같은
+  /// [quantityText]를 거치므로 두 방식이 항상 같은 값을 공유한다.
+  void incrementQuantity() {
+    final current = quantity ?? 0;
+    quantityText.text = (current + 1).toString();
+  }
+
+  void decrementQuantity() {
+    final current = quantity ?? 1;
+    if (current <= 1) return;
+    quantityText.text = (current - 1).toString();
+  }
+
   SettlementItem toSettlementItem() => SettlementItem(
     id: id,
     name: name.text.trim(),
@@ -205,132 +184,260 @@ class _ManualItem {
   }
 }
 
-class _ManualItemRow extends StatelessWidget {
-  const _ManualItemRow({required this.item, required this.onDelete});
+/// 메뉴 한 건의 입력 영역을 담은 흰색 카드.
+class _ManualItemCard extends StatelessWidget {
+  const _ManualItemCard({required this.item, required this.onDelete});
 
   final _ManualItem item;
   final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: TextField(
-                controller: item.name,
-                textInputAction: TextInputAction.next,
-                decoration: InputDecoration(
-                  labelText: '메뉴명',
-                  border: const OutlineInputBorder(),
-                  errorText: item.isNameValid ? null : '메뉴명을 입력하세요',
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            IconButton(
-              icon: const Icon(Icons.delete_outline),
-              tooltip: '항목 삭제',
-              onPressed: onDelete,
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            SizedBox(
-              width: 104,
-              child: TextField(
-                controller: item.unitPriceText,
-                keyboardType: TextInputType.number,
-                textAlign: TextAlign.end,
-                inputFormatters: _amountInputFormatters,
-                decoration: InputDecoration(
-                  labelText: '단가',
-                  suffixText: '원',
-                  border: const OutlineInputBorder(),
-                  errorText: item.isUnitPriceValid ? null : '단가를 입력하세요',
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            SizedBox(
-              width: 64,
-              child: TextField(
-                controller: item.quantityText,
-                keyboardType: TextInputType.number,
-                textAlign: TextAlign.end,
-                inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly,
-                  LengthLimitingTextInputFormatter(3),
-                ],
-                decoration: InputDecoration(
-                  labelText: '수량',
-                  border: const OutlineInputBorder(),
-                  errorText: item.isQuantityValid ? null : '수량을 입력하세요',
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: ValueListenableBuilder<ItemCategory>(
-                valueListenable: item.category,
-                builder: (context, category, _) {
-                  return DropdownButtonFormField<ItemCategory>(
-                    initialValue: category,
-                    decoration: const InputDecoration(
-                      labelText: '분류',
-                      border: OutlineInputBorder(),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: item.name,
+                    textInputAction: TextInputAction.next,
+                    decoration: InputDecoration(
+                      labelText: '메뉴명',
+                      errorText: item.isNameValid ? null : '메뉴명을 입력하세요',
                     ),
-                    items: [
-                      for (final value in ItemCategory.values)
-                        DropdownMenuItem(
-                          value: value,
-                          child: Text(value.label),
-                        ),
-                    ],
-                    onChanged: (value) {
-                      if (value != null) item.category.value = value;
-                    },
-                  );
-                },
-              ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                IconButton(
+                  icon: const Icon(Icons.delete_outline, size: 20),
+                  tooltip: '항목 삭제',
+                  onPressed: onDelete,
+                  color: AppColors.textSecondary,
+                ),
+              ],
             ),
+            const SizedBox(height: 12),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: TextField(
+                    controller: item.unitPriceText,
+                    keyboardType: TextInputType.number,
+                    textAlign: TextAlign.end,
+                    inputFormatters: _amountInputFormatters,
+                    decoration: InputDecoration(
+                      labelText: '단가',
+                      suffixText: '원',
+                      errorText: item.isUnitPriceValid ? null : '단가를 입력하세요',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 4,
+                  child: _QuantityStepper(item: item),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            ValueListenableBuilder<ItemCategory>(
+              valueListenable: item.category,
+              builder: (context, category, _) {
+                return DropdownButtonFormField<ItemCategory>(
+                  initialValue: category,
+                  decoration: const InputDecoration(labelText: '분류'),
+                  items: [
+                    for (final value in ItemCategory.values)
+                      DropdownMenuItem(value: value, child: Text(value.label)),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) item.category.value = value;
+                  },
+                );
+              },
+            ),
+            if (item.lineTotal != null) ...[
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Text(
+                  '줄 합계 ${_formatWon(item.lineTotal!)}원',
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
-        if (item.lineTotal != null) ...[
-          const SizedBox(height: 4),
-          Align(
-            alignment: Alignment.centerRight,
-            child: Text(
-              '줄 합계 ${_formatWon(item.lineTotal!)}원',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-        ],
-      ],
+      ),
     );
   }
 }
 
-class _AmountRow extends StatelessWidget {
-  const _AmountRow({required this.label, required this.amount});
+/// 수량을 -/+ 버튼으로 조절하면서도, 가운데 입력칸에 직접 숫자를 입력할 수
+/// 있게 둔 수량 선택 위젯. 두 방식 모두 같은 [TextEditingController]을
+/// 쓰므로 항상 값이 일치한다.
+class _QuantityStepper extends StatelessWidget {
+  const _QuantityStepper({required this.item});
 
-  final String label;
-  final int amount;
+  final _ManualItem item;
 
   @override
   Widget build(BuildContext context) {
-    return Wrap(
-      alignment: WrapAlignment.spaceBetween,
-      children: [Text(label), Text('${_formatWon(amount)}원')],
+    return Container(
+      height: AppDimens.controlHeight,
+      decoration: BoxDecoration(
+        color: AppColors.inputBackground,
+        borderRadius: BorderRadius.circular(AppDimens.controlRadius),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            iconSize: 20,
+            icon: const Icon(Icons.remove_circle_outline),
+            onPressed: item.decrementQuantity,
+          ),
+          Expanded(
+            child: TextField(
+              controller: item.quantityText,
+              keyboardType: TextInputType.number,
+              textAlign: TextAlign.center,
+              decoration: const InputDecoration(
+                border: InputBorder.none,
+                filled: false,
+                isDense: true,
+                contentPadding: EdgeInsets.zero,
+              ),
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(3),
+              ],
+            ),
+          ),
+          IconButton(
+            iconSize: 20,
+            icon: const Icon(Icons.add_circle_outline),
+            onPressed: item.incrementQuantity,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AddItemButton extends StatelessWidget {
+  const _AddItemButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppColors.primarySoft,
+      borderRadius: BorderRadius.circular(AppDimens.controlRadius),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppDimens.controlRadius),
+        child: const Padding(
+          padding: EdgeInsets.symmetric(vertical: 14),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.add, color: AppColors.primary, size: 20),
+              SizedBox(width: 6),
+              Text(
+                '메뉴 추가',
+                style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 화면 하단에 고정되는 총 주문 금액 + 다음 버튼 영역.
+class _BottomBar extends StatelessWidget {
+  const _BottomBar({
+    required this.itemsTotal,
+    required this.totalText,
+    required this.totalAmount,
+    required this.onConfirm,
+  });
+
+  final int itemsTotal;
+  final TextEditingController totalText;
+  final int? totalAmount;
+  final VoidCallback? onConfirm;
+
+  @override
+  Widget build(BuildContext context) {
+    final mismatch = totalAmount != null && totalAmount != itemsTotal;
+
+    return Material(
+      color: AppColors.cardBackground,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppDimens.screenPadding,
+            16,
+            AppDimens.screenPadding,
+            16,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: totalText,
+                keyboardType: TextInputType.number,
+                textAlign: TextAlign.end,
+                inputFormatters: _amountInputFormatters,
+                decoration: InputDecoration(
+                  labelText: '영수증 총액 (선택)',
+                  suffixText: '원',
+                  helperText: totalAmount == null
+                      ? '총액을 입력하면 항목 합계와 비교합니다.'
+                      : null,
+                  helperMaxLines: 2,
+                ),
+              ),
+              if (mismatch) ...[
+                const SizedBox(height: 8),
+                _MismatchWarning(difference: (totalAmount! - itemsTotal).abs()),
+              ],
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  const Text('총 주문 금액', style: TextStyle(color: AppColors.textSecondary)),
+                  Flexible(
+                    child: Text(
+                      '${_formatWon(itemsTotal)}원',
+                      style: AppTextStyles.amountLarge,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              FilledButton(onPressed: onConfirm, child: const Text('다음')),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -342,26 +449,24 @@ class _MismatchWarning extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
     return Semantics(
       liveRegion: true,
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: colors.errorContainer,
-          borderRadius: BorderRadius.circular(8),
+          color: AppColors.error.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(AppDimens.controlRadius),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(Icons.warning_amber, color: colors.onErrorContainer),
+            const Icon(Icons.warning_amber, color: AppColors.error),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
                 '항목 합계와 영수증 총액이 ${_formatWon(difference)}원 다릅니다. '
                 '메뉴명과 가격을 확인해 주세요.',
-                style: TextStyle(color: colors.onErrorContainer),
+                style: const TextStyle(color: AppColors.error),
               ),
             ),
           ],
