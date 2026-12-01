@@ -46,7 +46,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FA),
       appBar: AppBar(
-        title: const Text('송금 현황'),
+        title: const Text('정산 금액 · 송금 현황'),
         backgroundColor: Colors.white,
       ),
       body: StreamBuilder<DocumentSnapshot>(
@@ -61,6 +61,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
           final myId = widget.myId ?? _authService.currentUser?.uid ?? '';
 
           final settlement = data['settlement'] as Map<String, dynamic>?;
+          // 총무가 정산 완료를 누른 뒤에는 결과를 보기만 한다.
+          final settled = data['status'] == 'settled';
           if (settlement == null) {
             return const Center(
               child: Text(
@@ -103,13 +105,15 @@ class _PaymentScreenState extends State<PaymentScreen> {
                   width: double.infinity,
                   padding: const EdgeInsets.all(20),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF1D9E75),
+                    color: settled
+                        ? const Color(0xFF455A64)
+                        : const Color(0xFF1D9E75),
                     borderRadius: BorderRadius.circular(16),
                   ),
                   child: Column(
                     children: [
-                      const Text(
-                        '송금 현황',
+                      Text(
+                        settled ? '정산 완료' : '송금 현황',
                         style: TextStyle(
                           color: Colors.white,
                           fontSize: 16,
@@ -245,7 +249,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                             ),
                             child: const Text('송금 정보'),
                           ),
-                        if (isMe && !isPaid)
+                        if (isMe && !isPaid && !settled)
                           ElevatedButton(
                             onPressed: () => _setPaid(memberId, true),
                             style: ElevatedButton.styleFrom(
@@ -257,7 +261,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                             ),
                             child: const Text('송금 완료'),
                           ),
-                        if (isPaid && (isMe || widget.isHost))
+                        if (isPaid && (isMe || widget.isHost) && !settled)
                           TextButton(
                             onPressed: () => _setPaid(memberId, false),
                             child: const Text('취소'),

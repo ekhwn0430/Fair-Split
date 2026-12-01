@@ -2,17 +2,26 @@ import 'package:flutter/material.dart';
 
 import '../models/settlement_models.dart';
 import '../services/receipt_storage_service.dart';
+import '../services/settlement_draft_store.dart';
 import '../theme/app_theme.dart';
 import 'receipt_detail_screen.dart';
 
 /// 앱 내부에 저장된 영수증 목록을 보여주는 화면.
 class ReceiptListScreen extends StatefulWidget {
-  const ReceiptListScreen({super.key, required this.storage, this.meeting});
+  const ReceiptListScreen({
+    super.key,
+    required this.storage,
+    this.meeting,
+    this.draftStore,
+  });
 
   final ReceiptStorageService storage;
 
   /// 모임방에서 들어왔으면 그 모임 기록(상세 화면을 거쳐 정산까지 넘긴다).
   final MeetingContext? meeting;
+
+  /// 정산 중 작성 값을 임시 저장할 곳(상세 → 참여자 입력까지 넘긴다).
+  final SettlementDraftStore? draftStore;
 
   @override
   State<ReceiptListScreen> createState() => _ReceiptListScreenState();
@@ -102,6 +111,7 @@ class _ReceiptListScreenState extends State<ReceiptListScreen> {
                               receipt: receipt,
                               storage: widget.storage,
                               meeting: widget.meeting,
+                              draftStore: widget.draftStore,
                             ),
                           ),
                         );

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/settlement_models.dart';
+import '../services/settlement_draft_store.dart';
 import '../theme/app_theme.dart';
 import '../widgets/settlement_step_indicator.dart';
 
@@ -11,7 +12,13 @@ import '../widgets/settlement_step_indicator.dart';
 /// 영수증을 로컬 보관함(ReceiptStorageService)에 저장하는 일은 이 화면을
 /// 호출한 쪽(ReceiptUploadScreen)이 담당한다.
 class ReceiptManualEntryScreen extends StatefulWidget {
-  const ReceiptManualEntryScreen({super.key});
+  const ReceiptManualEntryScreen({super.key, this.draft, this.onDraftChanged});
+
+  /// 정산 중 임시 저장해 둔 값. 있으면 이 값으로 화면을 채운다.
+  final ReceiptDraft? draft;
+
+  /// 값이 바뀔 때마다 현재 화면 값을 알려준다(임시 저장용).
+  final ValueChanged<ReceiptDraft>? onDraftChanged;
 
   @override
   State<ReceiptManualEntryScreen> createState() =>
@@ -25,7 +32,20 @@ class _ReceiptManualEntryScreenState extends State<ReceiptManualEntryScreen> {
   @override
   void initState() {
     super.initState();
-    _totalText = TextEditingController()..addListener(_onChanged);
+    final draft = widget.draft;
+    _totalText = TextEditingController(text: draft?.totalText ?? '')
+      ..addListener(_onChanged);
+    if (draft != null && draft.rows.isNotEmpty) {
+      for (final row in draft.rows) {
+        final item = _ManualItem(id: generateLocalId());
+        item.name.text = row.name;
+        item.unitPriceText.text = row.unitPrice;
+        item.quantityText.text = row.quantity;
+        item.category.value = row.category;
+        _items.add(item..addListener(_onChanged));
+      }
+      return;
+    }
     _addItem();
   }
 
@@ -39,6 +59,27 @@ class _ReceiptManualEntryScreenState extends State<ReceiptManualEntryScreen> {
   }
 
   void _onChanged() => setState(() {});
+
+  /// 화면 값이 바뀔 때마다(항목 추가·삭제 포함) 임시 저장값을 알린다.
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    widget.onDraftChanged?.call(
+      ReceiptDraft(
+        source: 'manual',
+        rows: [
+          for (final item in _items)
+            ReceiptDraftRow(
+              name: item.name.text,
+              unitPrice: item.unitPriceText.text,
+              quantity: item.quantityText.text,
+              category: item.category.value,
+            ),
+        ],
+        totalText: _totalText.text,
+      ),
+    );
+  }
 
   void _addItem() {
     setState(() {

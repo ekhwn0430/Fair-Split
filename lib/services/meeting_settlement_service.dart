@@ -6,6 +6,10 @@ import 'package:flutter/foundation.dart';
 import '../models/settlement_models.dart';
 import 'payment_status_store.dart';
 
+/// 모임방에서 정산 화면들(영수증 업로드 → … → 정산 결과)을 열 때 첫 화면에
+/// 붙이는 이름. 정산 완료 후 이 화면까지 한 번에 닫고 모임방으로 돌아간다.
+const settlementFlowRouteName = '/meeting-settlement';
+
 /// 회원가입 때 users/{uid}.accountNumber에 "은행|예금주|계좌번호" 형식으로
 /// 저장한 계좌를 [BankAccount]로 바꾼다. 형식이 맞지 않으면 null.
 BankAccount? parseStoredAccount(Object? stored) {
@@ -77,6 +81,44 @@ Future<void> saveMeetingSettlement({
     }
   }
   await ref.update(update);
+}
+
+/// 총무가 정산 완료를 눌렀을 때: 모임을 '정산 완료'로 바꾸고, 정산 중에만
+/// 필요한 임시 저장값을 지운다. 참여자 폰의 모임방도 바로 '정산 완료'가 된다.
+Future<void> completeMeetingSettlement(
+  String meetingId, {
+  FirebaseFirestore? firestore,
+}) async {
+  final db = firestore ?? FirebaseFirestore.instance;
+  await db.collection('meetings').doc(meetingId).update({
+    'status': 'settled',
+    'settledAt': FieldValue.serverTimestamp(),
+    'draft': FieldValue.delete(),
+  });
+}
+
+/// 총무가 정산을 취소했을 때: 모임을 '술자리 진행 중'으로 되돌리고, 계산해 둔
+/// 정산 결과와 송금 완료 표시를 지운다. 참여자 정보가 다시 바뀔 수 있으므로
+/// 참여자 입력 화면의 임시 저장값도 지운다(영수증 항목 임시 저장은 남긴다).
+Future<void> cancelMeetingSettlement(
+  String meetingId, {
+  FirebaseFirestore? firestore,
+}) async {
+  final db = firestore ?? FirebaseFirestore.instance;
+  final ref = db.collection('meetings').doc(meetingId);
+  final snapshot = await ref.get();
+  final members =
+      snapshot.data()?['members'] as Map<String, dynamic>? ?? const {};
+  await ref.update({
+    'status': 'started',
+    'settlingAt': FieldValue.delete(),
+    'settlement': FieldValue.delete(),
+    'draft.participantInput': FieldValue.delete(),
+    for (final id in members.keys) ...{
+      'members.$id.isPaid': false,
+      'members.$id.paidAt': FieldValue.delete(),
+    },
+  });
 }
 
 /// 송금 완료 표시를 meetings/{meetingId}.members.{id}.isPaid에 저장하는

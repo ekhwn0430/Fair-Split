@@ -9,6 +9,7 @@ import 'package:fair_split/widgets/bouncy_button.dart';
 import 'package:fair_split/config.dart';
 import 'package:fair_split/services/gemini_receipt_service.dart';
 import 'package:fair_split/services/receipt_storage_service.dart';
+import 'package:fair_split/services/settlement_draft_store.dart';
 import 'receipt_upload_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -214,6 +215,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     builder: (_) => ReceiptUploadScreen(
                       service: GeminiReceiptService(apiKey: geminiApiKey),
                       storage: ReceiptStorageService(),
+                      draftStore: LocalSettlementDraftStore(),
                     ),
                   ),
                 );

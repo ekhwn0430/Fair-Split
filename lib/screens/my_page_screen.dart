@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fair_split/services/auth_service.dart';
+import 'package:fair_split/services/error_messages.dart';
 
 class MyPageScreen extends StatefulWidget {
   const MyPageScreen({super.key});
@@ -78,7 +79,7 @@ class _MyPageScreenState extends State<MyPageScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('저장 실패: $e')),
+          SnackBar(content: Text('저장하지 못했습니다. ${friendlyErrorMessage(e)}')),
         );
       }
     }

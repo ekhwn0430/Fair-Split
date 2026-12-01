@@ -54,6 +54,10 @@ class _SettlementResultScreenState extends State<SettlementResultScreen> {
   String? _inputError;
   String? _saveError;
 
+  /// 모임 정산 결과를 Firestore에 저장하는 작업. 정산 완료 전에 끝나야 한다.
+  Future<void>? _saving;
+  bool _completing = false;
+
   SettlementResult get _result => _calculated!;
 
   @override
@@ -89,7 +93,7 @@ class _SettlementResultScreenState extends State<SettlementResultScreen> {
     }
 
     if (meetingId != null && widget.paymentStatusStore == null) {
-      saveMeetingSettlement(
+      _saving = saveMeetingSettlement(
         meetingId: meetingId,
         result: _result,
         participants: widget.participants,
@@ -100,6 +104,56 @@ class _SettlementResultScreenState extends State<SettlementResultScreen> {
         }
       });
     }
+  }
+
+  /// 총무: 정산 완료. 확인 후 모임을 '정산 완료'로 바꾸고 모임방으로 돌아간다.
+  Future<void> _completeSettlement() async {
+    final meetingId = widget.meetingId;
+    if (meetingId == null) return;
+    final unpaid = _transferTargets.length - _completedCount;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('정산을 완료할까요?'),
+        content: Text(
+          '${unpaid > 0 ? '아직 송금 완료를 체크하지 않은 사람이 $unpaid명 있어요.\n' : ''}'
+          '완료하면 참여자 화면에도 정산 완료로 표시되고, 이 정산은 더 이상 '
+          '고칠 수 없어요.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('취소'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('정산 완료'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+
+    setState(() => _completing = true);
+    try {
+      await _saving;
+      await completeMeetingSettlement(meetingId);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _completing = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('정산을 완료하지 못했습니다. 인터넷 연결을 확인해 주세요.')),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    // 영수증 업로드부터 쌓인 정산 화면들을 닫고 모임방으로 돌아간다.
+    final navigator = Navigator.of(context);
+    navigator.popUntil(
+      (route) => route.settings.name == settlementFlowRouteName || route.isFirst,
+    );
+    if (navigator.canPop()) navigator.pop();
   }
 
   void _onStoreChanged() {
@@ -295,6 +349,20 @@ class _SettlementResultScreenState extends State<SettlementResultScreen> {
                 color: result.isBalanced ? AppColors.primary : AppColors.error,
               ),
             ),
+            // 모임 정산이면 맨 아래에 정산 완료. 총무가 송금 상황을 보고 직접 누른다.
+            if (widget.meetingId != null) ...[
+              const SizedBox(height: 24),
+              FilledButton.icon(
+                onPressed: _completing ? null : _completeSettlement,
+                icon: const Icon(Icons.task_alt),
+                label: Text(_completing ? '완료 처리 중...' : '정산 완료'),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                '모두 송금했거나 따로 돈을 받았으면 눌러 주세요. 참여자 화면에도 정산 완료로 표시돼요.',
+                style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+              ),
+            ],
           ],
         ),
       ),

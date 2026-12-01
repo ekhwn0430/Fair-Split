@@ -3,6 +3,7 @@ import 'package:fair_split/services/auth_service.dart';
 import 'signup_screen.dart';
 import 'home_screen.dart';
 import 'guest_join_screen.dart';
+import 'package:fair_split/services/error_messages.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -18,6 +19,13 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _isLoading = false;
 
   Future<void> _login() async {
+    if (_emailController.text.trim().isEmpty ||
+        _passwordController.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('이메일과 비밀번호를 모두 입력해 주세요.')),
+      );
+      return;
+    }
     setState(() => _isLoading = true);
     try {
       await _authService.signIn(
@@ -34,13 +42,13 @@ class _LoginScreenState extends State<LoginScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('로그인 실패: $e'),
+            content: Text(friendlyErrorMessage(e)),
             backgroundColor: Colors.redAccent,
           ),
         );
       }
     }
-    setState(() => _isLoading = false);
+    if (mounted) setState(() => _isLoading = false);
   }
 
   @override

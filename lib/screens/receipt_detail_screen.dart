@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/settlement_models.dart';
 import '../services/gemini_receipt_service.dart';
 import '../services/receipt_storage_service.dart';
+import '../services/settlement_draft_store.dart';
 import '../theme/app_theme.dart';
 import 'participant_input_screen.dart';
 
@@ -15,6 +16,7 @@ class ReceiptDetailScreen extends StatefulWidget {
     required this.receipt,
     required this.storage,
     this.meeting,
+    this.draftStore,
   });
 
   final StoredReceipt receipt;
@@ -22,6 +24,9 @@ class ReceiptDetailScreen extends StatefulWidget {
 
   /// 모임방에서 들어왔으면 그 모임 기록.
   final MeetingContext? meeting;
+
+  /// 정산 중 작성 값을 임시 저장할 곳.
+  final SettlementDraftStore? draftStore;
 
   @override
   State<ReceiptDetailScreen> createState() => _ReceiptDetailScreenState();
@@ -82,6 +87,7 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
         builder: (context) => ParticipantInputScreen.forMeeting(
           workingSet: workingSet,
           meeting: widget.meeting,
+          draftStore: widget.draftStore,
         ),
       ),
     );

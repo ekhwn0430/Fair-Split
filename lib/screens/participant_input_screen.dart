@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../models/settlement_models.dart';
 import '../services/fair_settlement_calculator.dart';
+import '../services/settlement_draft_store.dart';
 import '../theme/app_theme.dart';
 import '../widgets/payer_account_section.dart';
 import '../widgets/settlement_step_indicator.dart';
@@ -22,9 +23,13 @@ class ParticipantInputScreen extends StatefulWidget {
     Key? key,
     required ReceiptWorkingSet workingSet,
     MeetingContext? meeting,
+    SettlementDraftStore? draftStore,
+    ParticipantInputDraft? restoredDraft,
   }) => ParticipantInputScreen(
     key: key,
     workingSet: workingSet,
+    draftStore: draftStore,
+    restoredDraft: restoredDraft,
     initialParticipants: meeting?.participants ?? const [],
     startedAt: meeting?.startedAt,
     personalOrderHints: meeting?.personalOrderHints ?? const {},
@@ -42,7 +47,15 @@ class ParticipantInputScreen extends StatefulWidget {
     this.meetingId,
     this.defaultPayerId,
     this.defaultPayerAccount,
+    this.draftStore,
+    this.restoredDraft,
   });
+
+  /// 정산 중 작성 값을 임시 저장할 곳. null이면 저장하지 않는다.
+  final SettlementDraftStore? draftStore;
+
+  /// 이어서 하기로 들어왔을 때 복원할 값. 있으면 모임 기록보다 우선한다.
+  final ParticipantInputDraft? restoredDraft;
 
   final ReceiptWorkingSet workingSet;
 
@@ -83,6 +96,24 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
   void initState() {
     super.initState();
     _items = List.of(widget.workingSet.items);
+    final restored = widget.restoredDraft;
+    if (restored != null && restored.participants.isNotEmpty) {
+      _items = List.of(restored.workingSet.items);
+      for (final participant in restored.participants) {
+        final editable = _EditableParticipant.from(participant);
+        final account = participant.bankAccount;
+        if (account != null) {
+          editable
+            ..bankName.text = account.bankName
+            ..accountHolder.text = account.accountHolder
+            ..accountNumber.text = account.accountNumber;
+        }
+        _participants.add(editable..addListener(_onChanged));
+      }
+      _payerId = restored.payerId;
+      _startTime = restored.startTime;
+      return;
+    }
     if (widget.initialParticipants.isEmpty) {
       _addParticipant();
       return;
@@ -119,6 +150,44 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
   }
 
   void _onChanged() => setState(() {});
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 처음 들어온 순간의 값(모임 기록으로 채운 값)도 바로 임시 저장한다.
+    if (!_savedInitialDraft) {
+      _savedInitialDraft = true;
+      _saveDraft();
+    }
+  }
+
+  bool _savedInitialDraft = false;
+
+  /// 화면 값이 바뀔 때마다(참여자 추가·삭제, 배정, 결제자 선택 포함) 정산 중
+  /// 임시 저장값을 갱신한다. 앱을 껐다 켜도 '정산 이어서 하기'로 복원된다.
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _saveDraft();
+  }
+
+  void _saveDraft() {
+    widget.draftStore?.saveParticipantInput(
+      ParticipantInputDraft(
+        workingSet: ReceiptWorkingSet(
+          items: _items,
+          totalAmount: widget.workingSet.totalAmount,
+          paidAt: widget.workingSet.paidAt,
+        ),
+        participants: [
+          for (final p in _participants)
+            p.toParticipant(isPayer: p.id == _payerId),
+        ],
+        payerId: _payerId,
+        startTime: _startTime,
+      ),
+    );
+  }
 
   void _addParticipant() {
     setState(() {
@@ -530,6 +599,9 @@ class _EditableParticipant {
     ateFood.addListener(listener);
     drankAlcohol.addListener(listener);
     drankBeverage.addListener(listener);
+    bankName.addListener(listener);
+    accountHolder.addListener(listener);
+    accountNumber.addListener(listener);
   }
 
   /// 셀 중 하나라도 입력돼 있으면 [BankAccount]를 만들어 돌려준다. 전부

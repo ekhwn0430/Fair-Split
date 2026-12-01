@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:fair_split/services/auth_service.dart';
 import 'home_screen.dart';
+import 'package:fair_split/services/error_messages.dart';
 
 class SignupScreen extends StatefulWidget {
   const SignupScreen({super.key});
@@ -61,11 +62,11 @@ class _SignupScreenState extends State<SignupScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('회원가입 실패: $e')),
+          SnackBar(content: Text(friendlyErrorMessage(e))),
         );
       }
     }
-    setState(() => _isLoading = false);
+    if (mounted) setState(() => _isLoading = false);
   }
 
   @override

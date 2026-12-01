@@ -4,9 +4,11 @@ import 'package:fair_split/config.dart';
 import 'package:fair_split/models/settlement_models.dart';
 import 'package:fair_split/screens/receipt_upload_screen.dart';
 import 'package:fair_split/services/auth_service.dart';
+import 'package:fair_split/services/error_messages.dart';
 import 'package:fair_split/services/gemini_receipt_service.dart';
 import 'package:fair_split/services/meeting_settlement_service.dart';
 import 'package:fair_split/services/receipt_storage_service.dart';
+import 'package:fair_split/services/settlement_draft_store.dart';
 import 'payment_screen.dart';
 
 class MeetingRoomScreen extends StatefulWidget {
@@ -32,9 +34,12 @@ class MeetingRoomScreen extends StatefulWidget {
 class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
   final _authService = AuthService();
   final _db = FirebaseFirestore.instance;
-  bool _arrived = false;
-  bool _left = false;
   bool _isLoading = false;
+
+  /// 내 입력값(체크 항목·개인 주문)을 서버 기록으로 한 번 채웠는지.
+  /// 모임 이력으로 다시 들어와도 화면이 '도착 전' 빈 상태로 돌아가지 않게
+  /// 서버에 저장된 값에서 시작한다.
+  bool _loadedMyInfo = false;
 
   bool _eatFood = true;
   bool _drinkAlcohol = false;
@@ -99,6 +104,7 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                 _personalOrders.add({'name': name, 'price': price});
               });
               Navigator.pop(context);
+              _saveMyInfo();
             },
             child: const Text('추가'),
           ),
@@ -107,29 +113,73 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
     );
   }
 
-  Future<void> _arrive() async {
-    setState(() => _isLoading = true);
+  /// 서버에 저장된 내 입력값으로 화면 값을 채운다. 처음 한 번만 한다.
+  void _loadMyInfo(Map<String, dynamic>? me) {
+    if (_loadedMyInfo || me == null) return;
+    _eatFood = me['eatFood'] as bool? ?? true;
+    _drinkAlcohol = me['drinkAlcohol'] as bool? ?? false;
+    _drinkSoftDrink = me['drinkSoftDrink'] as bool? ?? false;
+    final count = (me['softDrinkCount'] as num?)?.toInt() ?? 0;
+    _softDrinkCount = count > 0 ? count : 1;
+    _personalOrders
+      ..clear()
+      ..addAll([
+        for (final order in me['personalOrders'] as List<dynamic>? ?? const [])
+          if (order is Map)
+            {
+              'name': (order['name'] ?? '').toString(),
+              'price': (order['price'] as num?)?.toInt() ?? 0,
+            },
+      ]);
+    _loadedMyInfo = true;
+  }
+
+  /// 체크 항목·개인 주문을 바꿀 때마다 바로 서버에 저장한다. 술자리 도중에
+  /// 술을 마시기 시작한 경우처럼 도착 후에도 바꿀 수 있고, 총무가 정산을
+  /// 시작하면 이 입력 칸 자체가 사라진다.
+  Future<void> _saveMyInfo() async {
     final totalPersonal = _personalOrders.fold<int>(
         0, (total, order) => total + (order['price'] as int));
-
-    await _db.collection('meetings').doc(widget.meetingId).update({
-      'members.$_myId.arrivedAt': FieldValue.serverTimestamp(),
-      'members.$_myId.eatFood': _eatFood,
-      'members.$_myId.drinkAlcohol': _drinkAlcohol,
-      'members.$_myId.drinkSoftDrink': _drinkSoftDrink,
-      'members.$_myId.softDrinkCount': _drinkSoftDrink ? _softDrinkCount : 0,
-      'members.$_myId.personalOrders': _personalOrders,
-      'members.$_myId.personalTotal': totalPersonal,
-    });
-    setState(() {
-      _arrived = true;
-      _isLoading = false;
-    });
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('도착 완료! 정보가 총무에게 전달됐어요')),
-      );
+    try {
+      await _db.collection('meetings').doc(widget.meetingId).update({
+        'members.$_myId.eatFood': _eatFood,
+        'members.$_myId.drinkAlcohol': _drinkAlcohol,
+        'members.$_myId.drinkSoftDrink': _drinkSoftDrink,
+        'members.$_myId.softDrinkCount': _drinkSoftDrink ? _softDrinkCount : 0,
+        'members.$_myId.personalOrders': _personalOrders,
+        'members.$_myId.personalTotal': totalPersonal,
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('저장하지 못했습니다. ${friendlyErrorMessage(e)}')),
+        );
+      }
     }
+  }
+
+  Future<void> _arrive() async {
+    setState(() => _isLoading = true);
+    try {
+      await _db.collection('meetings').doc(widget.meetingId).update({
+        'members.$_myId.arrivedAt': FieldValue.serverTimestamp(),
+      });
+      await _saveMyInfo();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('도착 완료! 술자리 도중에도 체크 항목을 바꿀 수 있어요'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('도착을 기록하지 못했습니다. ${friendlyErrorMessage(e)}')),
+        );
+      }
+    }
+    if (mounted) setState(() => _isLoading = false);
   }
 
   /// 먼저 자리를 뜨는 참여자의 퇴장 시각을 기록한다. 기록이 없으면
@@ -138,12 +188,55 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
     await _db.collection('meetings').doc(widget.meetingId).update({
       'members.$_myId.leftAt': FieldValue.serverTimestamp(),
     });
-    setState(() => _left = true);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('퇴장 시간이 기록됐어요. 조심히 가세요!')),
       );
     }
+  }
+
+  /// 총무: 모임을 '정산 중'으로 바꾸고 정산 화면으로 간다. 이때부터 참여자는
+  /// 자기 정보를 바꿀 수 없다(정산 도중 금액이 바뀌는 혼선 방지).
+  Future<void> _beginSettlement(Map<String, dynamic> data) async {
+    if (data['status'] != 'settling') {
+      await _db.collection('meetings').doc(widget.meetingId).update({
+        'status': 'settling',
+        'settlingAt': FieldValue.serverTimestamp(),
+      });
+    }
+    // 잠근 뒤의 최신 참여자 기록으로 정산을 시작한다.
+    final latest =
+        await _db.collection('meetings').doc(widget.meetingId).get();
+    if (!mounted) return;
+    await _openSettlement(latest.data() ?? data);
+  }
+
+  /// 총무: 정산을 취소하고 '술자리 진행 중'으로 되돌린다. 참여자 입력이 다시
+  /// 열린다. 정산 결과·송금 표시는 지운다(참여자 정보가 바뀔 수 있으므로).
+  Future<void> _cancelSettlement() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('정산을 취소할까요?'),
+        content: const Text(
+          '모임이 다시 \'술자리 진행 중\'으로 돌아가고, 참여자들이 자기 정보를 '
+          '다시 고칠 수 있게 됩니다. 지금까지 계산한 정산 결과와 송금 완료 표시는 '
+          '지워집니다. 입력해 둔 영수증 항목은 남아 있습니다.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('아니요'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('정산 취소'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await cancelMeetingSettlement(widget.meetingId);
   }
 
   /// 총무: 모임방 기록(참여자·도착/퇴장·체크·개인 주문)을 가지고 영수증
@@ -194,11 +287,13 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
     }
     if (!mounted) return;
 
-    Navigator.of(context).push(
+    await Navigator.of(context).push(
       MaterialPageRoute(
+        settings: const RouteSettings(name: settlementFlowRouteName),
         builder: (_) => ReceiptUploadScreen(
           service: GeminiReceiptService(apiKey: geminiApiKey),
           storage: ReceiptStorageService(),
+          draftStore: FirestoreSettlementDraftStore(widget.meetingId),
           meeting: MeetingContext(
             meetingId: widget.meetingId,
             participants: participants,
@@ -261,6 +356,13 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
           final data = snapshot.data!.data() as Map<String, dynamic>;
           final members = data['members'] as Map<String, dynamic>? ?? {};
           final status = data['status'] ?? 'waiting';
+          // 정산 중·정산 완료에는 참여자가 자기 정보를 바꿀 수 없다.
+          final locked = status == 'settling' || status == 'settled';
+          final me = members[_myId] as Map<String, dynamic>?;
+          _loadMyInfo(me);
+          final arrived = me?['arrivedAt'] != null;
+          final left = me?['leftAt'] != null;
+          final banner = _statusBanner(status as String);
 
           return SingleChildScrollView(
             padding: const EdgeInsets.all(24),
@@ -272,24 +374,15 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                   width: double.infinity,
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: status == 'started'
-                        ? const Color(0xFF1D9E75)
-                        : Colors.orange,
+                    color: banner.color,
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Row(
                     children: [
-                      Icon(
-                        status == 'started'
-                            ? Icons.local_bar
-                            : Icons.hourglass_top,
-                        color: Colors.white,
-                      ),
+                      Icon(banner.icon, color: Colors.white),
                       const SizedBox(width: 8),
                       Text(
-                        status == 'started'
-                            ? '술자리 진행 중'
-                            : '참여자 대기 중...',
+                        banner.label,
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 16,
@@ -302,7 +395,7 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                 const SizedBox(height: 24),
 
                 // 총무 전용: 시작 버튼
-                if (widget.isHost && status != 'started') ...[
+                if (widget.isHost && status == 'waiting') ...[
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton.icon(
@@ -337,7 +430,13 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                         );
                       },
                       icon: const Icon(Icons.payments_outlined),
-                      label: Text(widget.isHost ? '송금 현황 확인' : '내 정산 금액 · 송금하기'),
+                      label: Text(
+                        status == 'settled'
+                            ? '최종 정산 결과 보기'
+                            : widget.isHost
+                                ? '송금 현황 확인'
+                                : '내 정산 금액 · 송금하기',
+                      ),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF3D7EFF),
                         foregroundColor: Colors.white,
@@ -348,21 +447,51 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                   const SizedBox(height: 24),
                 ],
 
-                // 총무 전용: 영수증으로 정산
-                if (widget.isHost && status == 'started') ...[
+                // 총무 전용: 영수증으로 정산 (정산 중이면 이어서 하기·취소)
+                if (widget.isHost &&
+                    (status == 'started' || status == 'settling')) ...[
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton.icon(
-                      onPressed: () => _openSettlement(data),
+                      onPressed: () => _beginSettlement(data),
                       icon: const Icon(Icons.receipt_long),
-                      label: const Text('영수증으로 정산하기'),
+                      label: Text(
+                        status == 'settling' ? '정산 이어서 하기' : '영수증으로 정산하기',
+                      ),
                     ),
+                  ),
+                  if (status == 'started') ...[
+                    const SizedBox(height: 6),
+                    const Text(
+                      '정산을 시작하면 참여자들은 자기 정보를 더 이상 바꿀 수 없어요.',
+                      style: TextStyle(fontSize: 12, color: Colors.grey),
+                    ),
+                  ],
+                  if (status == 'settling') ...[
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: _cancelSettlement,
+                        icon: const Icon(Icons.undo),
+                        label: const Text('정산 취소 (참여자 입력 다시 열기)'),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 24),
+                ],
+
+                // 참여자: 정산 중·완료에는 입력 대신 안내만
+                if (!widget.isHost && locked) ...[
+                  _LockedNotice(
+                    settled: status == 'settled',
+                    me: me,
                   ),
                   const SizedBox(height: 24),
                 ],
 
-                // 참여자: 도착 체크 + 체크박스
-                if (!widget.isHost) ...[
+                // 참여자: 도착 체크 + 체크박스 (술자리 중에는 도착 후에도 수정 가능)
+                if (!widget.isHost && !locked) ...[
                   const Text(
                     '내 정보 입력',
                     style: TextStyle(
@@ -372,9 +501,11 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  const Text(
-                    '오늘 먹고 마실 것들을 선택해주세요',
-                    style: TextStyle(fontSize: 13, color: Colors.grey),
+                  Text(
+                    arrived
+                        ? '바꾸면 바로 저장돼요. 총무가 정산을 시작하기 전까지 고칠 수 있어요.'
+                        : '오늘 먹고 마실 것들을 선택해주세요',
+                    style: const TextStyle(fontSize: 13, color: Colors.grey),
                   ),
                   const SizedBox(height: 16),
 
@@ -393,9 +524,10 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                           subtitle: const Text('안주, 음식류 (시간 비례 분담)'),
                           value: _eatFood,
                           activeColor: const Color(0xFF1D9E75),
-                          onChanged: _arrived
-                              ? null
-                              : (val) => setState(() => _eatFood = val!),
+                          onChanged: (val) {
+                            setState(() => _eatFood = val!);
+                            _saveMyInfo();
+                          },
                         ),
                         const Divider(height: 1),
                         CheckboxListTile(
@@ -403,10 +535,10 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                           subtitle: const Text('소주·병맥주 (음주자끼리 시간 비례 분담)'),
                           value: _drinkAlcohol,
                           activeColor: const Color(0xFF1D9E75),
-                          onChanged: _arrived
-                              ? null
-                              : (val) =>
-                              setState(() => _drinkAlcohol = val!),
+                          onChanged: (val) {
+                            setState(() => _drinkAlcohol = val!);
+                            _saveMyInfo();
+                          },
                         ),
                         const Divider(height: 1),
                         CheckboxListTile(
@@ -414,12 +546,12 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                           subtitle: const Text('콜라, 사이다 등'),
                           value: _drinkSoftDrink,
                           activeColor: const Color(0xFF1D9E75),
-                          onChanged: _arrived
-                              ? null
-                              : (val) =>
-                              setState(() => _drinkSoftDrink = val!),
+                          onChanged: (val) {
+                            setState(() => _drinkSoftDrink = val!);
+                            _saveMyInfo();
+                          },
                         ),
-                        if (_drinkSoftDrink && !_arrived)
+                        if (_drinkSoftDrink)
                           Padding(
                             padding:
                             const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -430,8 +562,10 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                                 const SizedBox(width: 16),
                                 IconButton(
                                   onPressed: _softDrinkCount > 1
-                                      ? () => setState(
-                                          () => _softDrinkCount--)
+                                      ? () {
+                                          setState(() => _softDrinkCount--);
+                                          _saveMyInfo();
+                                        }
                                       : null,
                                   icon: const Icon(
                                       Icons.remove_circle_outline),
@@ -445,8 +579,10 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                                   ),
                                 ),
                                 IconButton(
-                                  onPressed: () =>
-                                      setState(() => _softDrinkCount++),
+                                  onPressed: () {
+                                    setState(() => _softDrinkCount++);
+                                    _saveMyInfo();
+                                  },
                                   icon:
                                   const Icon(Icons.add_circle_outline),
                                   color: const Color(0xFF1D9E75),
@@ -481,8 +617,7 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                           ),
                         ],
                       ),
-                      if (!_arrived)
-                        TextButton.icon(
+                      TextButton.icon(
                           onPressed: _showAddOrderDialog,
                           icon: const Icon(Icons.add, size: 18),
                           label: const Text('추가'),
@@ -540,10 +675,11 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                                 color: Color(0xFF1D9E75),
                               ),
                             ),
-                            if (!_arrived)
-                              IconButton(
-                                onPressed: () => setState(
-                                        () => _personalOrders.removeAt(i)),
+                            IconButton(
+                                onPressed: () {
+                                  setState(() => _personalOrders.removeAt(i));
+                                  _saveMyInfo();
+                                },
                                 icon: const Icon(Icons.close,
                                     size: 18, color: Colors.grey),
                               ),
@@ -571,11 +707,11 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton.icon(
-                      onPressed: _arrived || _isLoading ? null : _arrive,
+                      onPressed: arrived || _isLoading ? null : _arrive,
                       icon: const Icon(Icons.check_circle_outline),
-                      label: Text(_arrived ? '도착 완료' : '도착했어요!'),
+                      label: Text(arrived ? '도착 완료' : '도착했어요!'),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: _arrived
+                        backgroundColor: arrived
                             ? Colors.grey
                             : const Color(0xFF1D9E75),
                         foregroundColor: Colors.white,
@@ -583,14 +719,14 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                       ),
                     ),
                   ),
-                  if (_arrived) ...[
+                  if (arrived) ...[
                     const SizedBox(height: 8),
                     SizedBox(
                       width: double.infinity,
                       child: OutlinedButton.icon(
-                        onPressed: _left ? null : _leave,
+                        onPressed: left ? null : _leave,
                         icon: const Icon(Icons.logout),
-                        label: Text(_left ? '퇴장 기록됨' : '먼저 가요 (퇴장 기록)'),
+                        label: Text(left ? '퇴장 기록됨' : '먼저 가요 (퇴장 기록)'),
                       ),
                     ),
                   ],
@@ -748,6 +884,79 @@ class _Tag extends StatelessWidget {
       child: Text(
         label,
         style: TextStyle(fontSize: 11, color: color),
+      ),
+    );
+  }
+}
+
+/// 모임 단계별 상단 배너 모양.
+({Color color, IconData icon, String label}) _statusBanner(String status) {
+  switch (status) {
+    case 'started':
+      return (color: const Color(0xFF1D9E75), icon: Icons.local_bar, label: '술자리 진행 중');
+    case 'settling':
+      return (color: const Color(0xFF3D7EFF), icon: Icons.calculate, label: '총무가 정산 중');
+    case 'settled':
+      return (color: const Color(0xFF455A64), icon: Icons.task_alt, label: '정산 완료');
+    default:
+      return (color: Colors.orange, icon: Icons.hourglass_top, label: '참여자 대기 중...');
+  }
+}
+
+/// 정산 중·정산 완료일 때 참여자에게 입력 칸 대신 보여주는 안내.
+/// 정산에 들어간 내 정보를 읽기 전용으로 함께 보여준다.
+class _LockedNotice extends StatelessWidget {
+  const _LockedNotice({required this.settled, required this.me});
+
+  final bool settled;
+  final Map<String, dynamic>? me;
+
+  @override
+  Widget build(BuildContext context) {
+    final info = me ?? const <String, dynamic>{};
+    final choices = [
+      if (info['eatFood'] as bool? ?? true) '음식',
+      if (info['drinkAlcohol'] as bool? ?? false) '일반 주류',
+      if (info['drinkSoftDrink'] as bool? ?? false) '음료수 ${info['softDrinkCount'] ?? 0}잔',
+    ];
+    final orders = [
+      for (final order in info['personalOrders'] as List<dynamic>? ?? const [])
+        if (order is Map) (order['name'] ?? '').toString(),
+    ];
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.grey.shade200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.lock_outline, size: 18, color: Colors.grey),
+              const SizedBox(width: 6),
+              Text(
+                settled ? '정산이 끝났어요' : '총무가 정산 중이에요',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            settled
+                ? '아래에서 최종 정산 결과를 확인할 수 있어요.'
+                : '정산이 끝날 때까지 내 정보는 바꿀 수 없어요. 고칠 게 있으면 총무에게 말해 주세요.',
+            style: const TextStyle(fontSize: 13, color: Colors.grey),
+          ),
+          const Divider(height: 24),
+          Text('정산에 들어간 내 정보: ${choices.isEmpty ? '없음' : choices.join(', ')}',
+              style: const TextStyle(fontSize: 13)),
+          if (orders.isNotEmpty)
+            Text('개인 주문: ${orders.join(', ')}', style: const TextStyle(fontSize: 13)),
+        ],
       ),
     );
   }

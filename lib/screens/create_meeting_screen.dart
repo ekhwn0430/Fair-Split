@@ -3,8 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fair_split/services/auth_service.dart';
 import 'package:confetti/confetti.dart';
+import 'package:share_plus/share_plus.dart';
 import 'meeting_room_screen.dart';
 import 'dart:math';
+import 'package:fair_split/services/error_messages.dart';
 
 class CreateMeetingScreen extends StatefulWidget {
   const CreateMeetingScreen({super.key});
@@ -86,7 +88,7 @@ class _CreateMeetingScreenState extends State<CreateMeetingScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('모임 생성 실패: $e')),
+          SnackBar(content: Text('모임을 만들지 못했습니다. ${friendlyErrorMessage(e)}')),
         );
       }
     }
@@ -188,19 +190,16 @@ class _CreateMeetingScreenState extends State<CreateMeetingScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: ElevatedButton.icon(
-                      onPressed: () {
-                        Clipboard.setData(ClipboardData(
-                          text: '[Fair-Split] $meetingName 참여 코드: $code\n지금 Fair-Split 앱에서 참여하세요!',
-                        ));
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('카톡에 붙여넣기 하세요'),
-                            duration: Duration(seconds: 2),
-                          ),
-                        );
-                      },
+                      // 휴대폰의 공유 창을 띄워 카카오톡·문자 등 원하는 앱으로 보낸다.
+                      onPressed: () => SharePlus.instance.share(
+                        ShareParams(
+                          text: '[Fair-Split] $meetingName 참여 코드: $code\n'
+                              'Fair-Split 앱에서 \'모임 참여\'를 누르고 코드를 입력하세요.',
+                          subject: 'Fair-Split 모임 초대',
+                        ),
+                      ),
                       icon: const Icon(Icons.share_rounded, size: 16),
-                      label: const Text('카톡 공유'),
+                      label: const Text('공유'),
                       style: ElevatedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 12),
                       ),

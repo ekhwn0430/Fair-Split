@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../models/settlement_models.dart';
 import '../services/alcohol_category_classifier.dart';
 import '../services/gemini_receipt_service.dart';
+import '../services/settlement_draft_store.dart';
 import '../theme/app_theme.dart';
 import '../widgets/settlement_step_indicator.dart';
 
@@ -13,9 +14,22 @@ import '../widgets/settlement_step_indicator.dart';
 /// 확인 버튼을 누르면 정산 화면에서 쓸 [ReceiptWorkingSet]을 돌려주며
 /// 닫힌다. 뒤로 가면 null을 돌려준다. 총액을 비워 두면 결과의 총액은 null이다.
 class ReceiptEditScreen extends StatefulWidget {
-  const ReceiptEditScreen({super.key, required this.analysis});
+  const ReceiptEditScreen({
+    super.key,
+    required this.analysis,
+    this.draft,
+    this.onDraftChanged,
+  });
 
   final ReceiptAnalysis analysis;
+
+  /// 정산 중 임시 저장해 둔 값. 있으면 [analysis] 대신 이 값으로 화면을 채운다.
+  final ReceiptDraft? draft;
+
+  /// 값이 바뀔 때마다 현재 화면 값을 알려준다(임시 저장용).
+  final ValueChanged<ReceiptDraft>? onDraftChanged;
+
+  DateTime? get paidAt => draft?.paidAt ?? analysis.paidAt;
 
   @override
   State<ReceiptEditScreen> createState() => _ReceiptEditScreenState();
@@ -28,6 +42,23 @@ class _ReceiptEditScreenState extends State<ReceiptEditScreen> {
   @override
   void initState() {
     super.initState();
+    final draft = widget.draft;
+    if (draft != null) {
+      _items = [
+        for (final row in draft.rows)
+          _EditableItem(
+            id: generateLocalId(),
+            name: row.name,
+            unitPrice: row.unitPrice,
+            quantity: row.quantity,
+            category: row.category,
+            isExpanded: false,
+          )..addListener(_onChanged),
+      ];
+      _totalText = TextEditingController(text: draft.totalText)
+        ..addListener(_onChanged);
+      return;
+    }
     _items = [
       for (final item in widget.analysis.items)
         _EditableItem(
@@ -71,6 +102,28 @@ class _ReceiptEditScreenState extends State<ReceiptEditScreen> {
 
   void _onChanged() => setState(() {});
 
+  /// 화면 값이 바뀔 때마다(항목 추가·삭제 포함) 임시 저장값을 알린다.
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    widget.onDraftChanged?.call(
+      ReceiptDraft(
+        source: 'scan',
+        rows: [
+          for (final item in _items)
+            ReceiptDraftRow(
+              name: item.name.text,
+              unitPrice: item.unitPriceText.text,
+              quantity: item.quantityText.text,
+              category: item.category.value,
+            ),
+        ],
+        totalText: _totalText.text,
+        paidAt: widget.paidAt,
+      ),
+    );
+  }
+
   void _addItem() {
     setState(() {
       _items.add(
@@ -110,14 +163,14 @@ class _ReceiptEditScreenState extends State<ReceiptEditScreen> {
       ReceiptWorkingSet(
         items: [for (final item in _items) item.toSettlementItem()],
         totalAmount: _totalAmount,
-        paidAt: widget.analysis.paidAt,
+        paidAt: widget.paidAt,
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final paidAt = widget.analysis.paidAt;
+    final paidAt = widget.paidAt;
 
     return Scaffold(
       appBar: AppBar(title: const Text('영수증 확인')),

@@ -1,9 +1,11 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../models/settlement_models.dart';
 import '../services/gemini_receipt_service.dart';
 import '../services/receipt_storage_service.dart';
+import '../services/settlement_draft_store.dart';
 import '../theme/app_theme.dart';
 import 'participant_input_screen.dart';
 import 'receipt_edit_screen.dart';
@@ -17,10 +19,15 @@ class ReceiptUploadScreen extends StatefulWidget {
     required this.service,
     required this.storage,
     this.meeting,
+    this.draftStore,
   });
 
   final GeminiReceiptService service;
   final ReceiptStorageService storage;
+
+  /// 정산 중 작성 값을 임시 저장할 곳. 모임 정산은 Firestore, 영수증만으로
+  /// 하는 정산은 폰 파일. null이면 임시 저장하지 않는다(테스트 등).
+  final SettlementDraftStore? draftStore;
 
   /// 모임방에서 들어왔으면 그 모임 기록. 영수증 확인 후 참여자 입력
   /// 화면에 그대로 채워 넣는다.
@@ -34,6 +41,122 @@ class _ReceiptUploadScreenState extends State<ReceiptUploadScreen> {
   final _picker = ImagePicker();
   bool _isAnalyzing = false;
   String? _errorMessage;
+
+  /// 이어서 할 수 있는 작성 중 값.
+  ReceiptDraft? _receiptDraft;
+  ParticipantInputDraft? _participantDraft;
+
+  bool get _hasDraft =>
+      (_participantDraft?.participants.isNotEmpty ?? false) ||
+      (_receiptDraft?.rows.isNotEmpty ?? false);
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDrafts();
+  }
+
+  Future<void> _loadDrafts() async {
+    final store = widget.draftStore;
+    if (store == null) return;
+    try {
+      final drafts = await store.load();
+      if (!mounted) return;
+      setState(() {
+        _receiptDraft = drafts.receipt;
+        _participantDraft = drafts.participantInput;
+      });
+    } catch (_) {
+      // 임시 저장값을 못 불러와도 새로 시작할 수 있다.
+    }
+  }
+
+  Future<void> _startOver() async {
+    await widget.draftStore?.clear();
+    if (!mounted) return;
+    setState(() {
+      _receiptDraft = null;
+      _participantDraft = null;
+    });
+  }
+
+  /// 작성 중이던 단계로 바로 돌아간다. 참여자 입력까지 갔으면 그 화면을,
+  /// 아니면 영수증 확인(직접 입력) 화면을 저장된 값으로 연다.
+  Future<void> _resume() async {
+    final participantDraft = _participantDraft;
+    if (participantDraft != null && participantDraft.participants.isNotEmpty) {
+      await _openParticipantInput(
+        participantDraft.workingSet,
+        restored: participantDraft,
+      );
+      return;
+    }
+    final receiptDraft = _receiptDraft;
+    if (receiptDraft == null) return;
+    final store = widget.draftStore;
+    final workingSet = await Navigator.of(context).push<ReceiptWorkingSet>(
+      MaterialPageRoute(
+        builder: (context) => receiptDraft.isManual
+            ? ReceiptManualEntryScreen(
+                draft: receiptDraft,
+                onDraftChanged: store?.saveReceipt,
+              )
+            : ReceiptEditScreen(
+                analysis: const ReceiptAnalysis(items: []),
+                draft: receiptDraft,
+                onDraftChanged: store?.saveReceipt,
+              ),
+      ),
+    );
+    if (workingSet == null || !mounted) {
+      await _loadDrafts();
+      return;
+    }
+    await _archive(workingSet);
+    await _openParticipantInput(workingSet);
+  }
+
+  /// 확정한 영수증을 보관함에 저장한다(사진이 있으면 함께).
+  Future<void> _archive(
+    ReceiptWorkingSet workingSet, {
+    Uint8List? imageBytes,
+    String? mimeType,
+  }) async {
+    try {
+      await widget.storage.save(
+        imageBytes: imageBytes,
+        mimeType: mimeType,
+        analysis: toArchivedReceiptAnalysis(workingSet),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = error is ReceiptStorageException
+            ? error.message
+            : '영수증을 저장하지 못했습니다.';
+      });
+    }
+  }
+
+  /// 영수증이 확정되면 영수증 단계 임시 저장값은 지우고 참여자 입력으로 간다.
+  Future<void> _openParticipantInput(
+    ReceiptWorkingSet workingSet, {
+    ParticipantInputDraft? restored,
+  }) async {
+    widget.draftStore?.saveReceipt(null);
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => ParticipantInputScreen.forMeeting(
+          workingSet: workingSet,
+          meeting: widget.meeting,
+          draftStore: widget.draftStore,
+          restoredDraft: restored,
+        ),
+      ),
+    );
+    await _loadDrafts();
+  }
 
   Future<void> _pickAndAnalyze(ImageSource source) async {
     final picked = await _picker.pickImage(source: source);
@@ -58,36 +181,21 @@ class _ReceiptUploadScreenState extends State<ReceiptUploadScreen> {
       if (!mounted) return;
       final workingSet = await Navigator.of(context).push<ReceiptWorkingSet>(
         MaterialPageRoute(
-          builder: (context) => ReceiptEditScreen(analysis: analysis),
-        ),
-      );
-
-      if (workingSet == null) return;
-
-      try {
-        await widget.storage.save(
-          imageBytes: bytes,
-          mimeType: mimeType,
-          analysis: toArchivedReceiptAnalysis(workingSet),
-        );
-      } catch (error) {
-        if (!mounted) return;
-        setState(() {
-          _errorMessage = error is ReceiptStorageException
-              ? error.message
-              : '영수증을 저장하지 못했습니다.';
-        });
-      }
-
-      if (!mounted) return;
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (context) => ParticipantInputScreen.forMeeting(
-            workingSet: workingSet,
-            meeting: widget.meeting,
+          builder: (context) => ReceiptEditScreen(
+            analysis: analysis,
+            onDraftChanged: widget.draftStore?.saveReceipt,
           ),
         ),
       );
+
+      if (workingSet == null) {
+        await _loadDrafts();
+        return;
+      }
+
+      await _archive(workingSet, imageBytes: bytes, mimeType: mimeType);
+      if (!mounted) return;
+      await _openParticipantInput(workingSet);
     } catch (error) {
       if (!mounted) return;
       setState(() => _errorMessage = describeAnalysisFailure(error));
@@ -124,40 +232,32 @@ class _ReceiptUploadScreenState extends State<ReceiptUploadScreen> {
   Future<void> _manualEntry() async {
     final workingSet = await Navigator.of(context).push<ReceiptWorkingSet>(
       MaterialPageRoute(
-        builder: (context) => const ReceiptManualEntryScreen(),
-      ),
-    );
-
-    if (workingSet == null || !mounted) return;
-
-    // 사진이 없는 직접 입력 영수증도 보관함에 저장한다(사진/MIME 타입 없이).
-    try {
-      await widget.storage.save(analysis: toArchivedReceiptAnalysis(workingSet));
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _errorMessage = error is ReceiptStorageException
-            ? error.message
-            : '영수증을 저장하지 못했습니다.';
-      });
-    }
-
-    if (!mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (context) => ParticipantInputScreen.forMeeting(
-          workingSet: workingSet,
-          meeting: widget.meeting,
+        builder: (context) => ReceiptManualEntryScreen(
+          onDraftChanged: widget.draftStore?.saveReceipt,
         ),
       ),
     );
+
+    if (workingSet == null || !mounted) {
+      await _loadDrafts();
+      return;
+    }
+
+    // 사진이 없는 직접 입력 영수증도 보관함에 저장한다(사진/MIME 타입 없이).
+    await _archive(workingSet);
+    if (!mounted) return;
+    await _openParticipantInput(workingSet);
   }
 
   void _openReceiptList() {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) =>
-            ReceiptListScreen(storage: widget.storage, meeting: widget.meeting),
+            ReceiptListScreen(
+              storage: widget.storage,
+              meeting: widget.meeting,
+              draftStore: widget.draftStore,
+            ),
       ),
     );
   }
@@ -198,6 +298,15 @@ class _ReceiptUploadScreenState extends State<ReceiptUploadScreen> {
             ),
           ],
         ),
+        if (_hasDraft) ...[
+          const SizedBox(height: 12),
+          _ResumeCard(
+            atParticipantStep:
+                _participantDraft?.participants.isNotEmpty ?? false,
+            onResume: _resume,
+            onStartOver: _startOver,
+          ),
+        ],
         const SizedBox(height: 20),
         const Text('오늘의 모임,\n공정하게 정산해요.', style: AppTextStyles.screenTitle),
         const SizedBox(height: 8),
@@ -423,4 +532,62 @@ String describeAnalysisFailure(Object error) {
       ? error.message
       : '영수증을 분석하지 못했습니다.';
   return '$reason\n카메라 또는 갤러리 버튼으로 다시 시도해 주세요.';
+}
+
+/// 작성 중이던 정산이 있을 때 맨 위에 보여주는 카드.
+class _ResumeCard extends StatelessWidget {
+  const _ResumeCard({
+    required this.atParticipantStep,
+    required this.onResume,
+    required this.onStartOver,
+  });
+
+  final bool atParticipantStep;
+  final VoidCallback onResume;
+  final VoidCallback onStartOver;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.primarySoft,
+        borderRadius: BorderRadius.circular(AppDimens.controlRadius),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            '작성 중이던 정산이 있어요',
+            style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            atParticipantStep
+                ? '참여자 설정 단계부터 이어서 할 수 있어요.'
+                : '입력하던 영수증 항목부터 이어서 할 수 있어요.',
+            style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton(
+                  onPressed: onResume,
+                  child: const Text('이어서 하기'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: onStartOver,
+                  child: const Text('새로 시작'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }

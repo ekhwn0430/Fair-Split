@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fair_split/services/auth_service.dart';
 import 'meeting_room_screen.dart';
+import 'package:fair_split/services/error_messages.dart';
 
 class JoinMeetingScreen extends StatefulWidget {
   const JoinMeetingScreen({super.key});
@@ -79,7 +80,7 @@ class _JoinMeetingScreenState extends State<JoinMeetingScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('참여 실패: $e')),
+          SnackBar(content: Text('참여하지 못했습니다. ${friendlyErrorMessage(e)}')),
         );
       }
     }
