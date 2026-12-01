@@ -34,6 +34,18 @@ flutter run --dart-define=GEMINI_API_KEY=발급받은키
 flutter test
 ```
 
+### APK 빌드
+VS Code 터미널(Ctrl+`)에서 프로젝트 폴더 기준으로 실행합니다.
+```bash
+flutter pub get
+flutter build apk --release --dart-define=GEMINI_API_KEY=발급받은키
+```
+- 결과물: `build/app/outputs/flutter-apk/app-release.apk`
+- 이 파일을 휴대폰으로 옮겨 설치합니다. 출처를 알 수 없는 앱 설치를 허용해야 할 수 있습니다.
+- `--dart-define`을 빼고 빌드하면 영수증 인식이 꺼지고 직접 입력만 됩니다.
+- 키가 들어간 명령어나 빌드 로그는 채팅·이슈·커밋 등에 붙여넣지 않습니다.
+- NDK 오류가 나면 Android Studio의 SDK Manager에서 오류에 나온 NDK 버전을 설치한 뒤 다시 빌드합니다.
+
 ### Firebase
 별도 설정 없이 clone 후 바로 실행됩니다. 콘솔 접근이 필요하면 고상혁에게 구글 이메일을 알려주세요.
 - Auth: 이메일·비밀번호
