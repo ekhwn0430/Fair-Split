@@ -34,6 +34,11 @@ class _MyPageScreenState extends State<MyPageScreen> {
   String? _questionError;
   String? _answerError;
 
+  String get _avatarInitial {
+    final name = (_profile?['name'] ?? '').toString().trim();
+    return name.isEmpty ? '?' : name.substring(0, 1);
+  }
+
   bool get _emailVerified =>
       _authService.currentUser?.emailVerified ?? false;
 
@@ -89,6 +94,9 @@ class _MyPageScreenState extends State<MyPageScreen> {
           _accountHolderController.text = _nameController.text;
         }
       });
+    } else {
+      // 프로필 문서가 없으면 바로 입력할 수 있게 수정 모드로 연다.
+      setState(() => _isEditing = true);
     }
     if (mounted) setState(() => _isLoading = false);
   }
@@ -119,6 +127,12 @@ class _MyPageScreenState extends State<MyPageScreen> {
   }
 
   Future<void> _saveProfile() async {
+    if (_nameController.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('이름을 입력해주세요')),
+      );
+      return;
+    }
     final accountError = accountNumberError(_accountNumberController.text);
     final holderError = accountHolderError(_accountHolderController.text);
     final recovery = _recoveryErrors();
@@ -142,15 +156,20 @@ class _MyPageScreenState extends State<MyPageScreen> {
       _isLoading = true;
     });
     try {
-      final uid = _authService.currentUser!.uid;
-      await _db.collection('users').doc(uid).update({
+      final user = _authService.currentUser!;
+      final uid = user.uid;
+      // users 문서가 없는 계정(규칙이 막혀 있던 기간에 가입한 경우 등)도
+      // 저장되도록 update 대신 merge로 쓴다.
+      await _db.collection('users').doc(uid).set({
         'name': _nameController.text.trim(),
         'accountNumber': encodeStoredAccount(
           bankName: _selectedBank,
           accountHolder: _accountHolderController.text,
           accountNumber: _accountNumberController.text,
         ),
-      });
+        if (user.email != null) 'email': user.email,
+        if (_profile == null) 'createdAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
       if (_answerController.text.trim().isNotEmpty) {
         await AccountRecoveryService().saveRecovery(
           uid: uid,
@@ -223,7 +242,7 @@ class _MyPageScreenState extends State<MyPageScreen> {
                     radius: 40,
                     backgroundColor: const Color(0xFF1D9E75),
                     child: Text(
-                      _profile?['name']?.toString().substring(0, 1) ?? '?',
+                      _avatarInitial,
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 32,
@@ -233,7 +252,8 @@ class _MyPageScreenState extends State<MyPageScreen> {
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    _profile?['email'] ?? '',
+                    (_profile?['email'] ?? _authService.currentUser?.email ?? '')
+                        .toString(),
                     style: const TextStyle(
                       color: Colors.grey,
                       fontSize: 14,

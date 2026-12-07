@@ -16,13 +16,27 @@ Future<bool> ensureEmailVerified(BuildContext context) async {
   } catch (_) {
     // 네트워크가 안 되면 마지막으로 알던 상태로 판단한다.
   }
-  if (auth.currentUser?.emailVerified ?? false) return true;
+  if (auth.currentUser?.emailVerified ?? false) {
+    await _refreshToken();
+    return true;
+  }
   if (!context.mounted) return false;
   final verified = await showDialog<bool>(
     context: context,
     builder: (_) => _EmailVerificationDialog(email: user.email ?? ''),
   );
   return verified ?? false;
+}
+
+/// 서버(Firestore 보안 규칙)는 로그인 토큰에 담긴 인증 여부를 본다. 메일
+/// 링크로 인증해도 토큰은 최대 1시간 동안 예전 값이라, 인증을 확인하면 토큰을
+/// 새로 받아 서버도 바로 인증된 계정으로 알게 한다.
+Future<void> _refreshToken() async {
+  try {
+    await FirebaseAuth.instance.currentUser?.getIdToken(true);
+  } catch (_) {
+    // 토큰을 못 받아도 다음 갱신 때 반영된다.
+  }
 }
 
 /// 이메일 인증 메일을 보낸다. 실패하면 안내 문구, 성공하면 null.
@@ -71,6 +85,8 @@ class _EmailVerificationDialogState extends State<_EmailVerificationDialog> {
     } catch (_) {}
     if (!mounted) return;
     if (auth.currentUser?.emailVerified ?? false) {
+      await _refreshToken();
+      if (!mounted) return;
       Navigator.pop(context, true);
       return;
     }

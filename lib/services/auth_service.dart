@@ -20,13 +20,26 @@ class AuthService {
       password: password,
     );
 
-    // Firestore에 프로필 저장
-    await _db.collection('users').doc(credential.user!.uid).set({
-      'name': name,
-      'accountNumber': accountNumber,
-      'email': email,
-      'createdAt': FieldValue.serverTimestamp(),
-    });
+    // Firestore에 프로필 저장. 실패하면 방금 만든 Auth 계정을 지워서
+    // users 문서 없는 반쪽 계정이 남지 않게 하고, 원래 오류를 다시 던진다.
+    final user = credential.user!;
+    try {
+      await _db.collection('users').doc(user.uid).set({
+        'name': name,
+        'accountNumber': accountNumber,
+        'email': email,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    } catch (_) {
+      try {
+        await user.delete();
+      } catch (_) {
+        // 삭제까지 실패하면 최소한 로그인 상태로 남지 않게 한다.
+        // (이 계정은 마이페이지 저장 시 users 문서가 새로 만들어진다.)
+        await _auth.signOut();
+      }
+      rethrow;
+    }
 
     return credential;
   }

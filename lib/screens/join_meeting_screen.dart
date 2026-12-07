@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fair_split/services/auth_service.dart';
 import 'meeting_room_screen.dart';
 import 'package:fair_split/services/error_messages.dart';
+import 'package:fair_split/widgets/profile_required.dart';
 
 class JoinMeetingScreen extends StatefulWidget {
   const JoinMeetingScreen({super.key});
@@ -30,11 +31,21 @@ class _JoinMeetingScreenState extends State<JoinMeetingScreen> {
     try {
       final user = _authService.currentUser;
       final profile = await _authService.getUserProfile();
+      if (profile == null || isProfileMissing(profile)) {
+        if (mounted) {
+          setState(() => _isLoading = false);
+          await promptProfileSetup(context);
+        }
+        return;
+      }
       final code = _codeController.text.trim().toUpperCase();
 
       final query = await _db
           .collection('meetings')
           .where('code', isEqualTo: code)
+          // 보안 규칙이 코드 조회를 한 건으로만 허용한다(모임 목록 전체를
+          // 내려받지 못하게).
+          .limit(1)
           .get();
 
       if (query.docs.isEmpty) {
@@ -43,7 +54,7 @@ class _JoinMeetingScreenState extends State<JoinMeetingScreen> {
             const SnackBar(content: Text('존재하지 않는 코드입니다')),
           );
         }
-        setState(() => _isLoading = false);
+        if (mounted) setState(() => _isLoading = false);
         return;
       }
 
@@ -57,7 +68,7 @@ class _JoinMeetingScreenState extends State<JoinMeetingScreen> {
         await _db.collection('meetings').doc(meetingDoc.id).update({
           'memberIds': FieldValue.arrayUnion([user.uid]),
           'members.${user.uid}': {
-            'name': profile!['name'],
+            'name': profile['name'],
             'joinedAt': FieldValue.serverTimestamp(),
             // 도착 시각은 모임방의 '도착했어요!' 버튼을 누를 때 기록한다.
             // 코드로 미리 들어온 사람의 참석 시간이 길게 잡히지 않게 한다.
@@ -94,7 +105,7 @@ class _JoinMeetingScreenState extends State<JoinMeetingScreen> {
       }
     }
 
-    setState(() => _isLoading = false);
+    if (mounted) setState(() => _isLoading = false);
   }
 
   @override

@@ -1,0 +1,48 @@
+rules_version = '2';
+
+// Fair-Split Firestore 보안 규칙.
+// Firebase 콘솔 > Firestore Database > 규칙 탭에 이 내용을 붙여넣고 게시한다.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function verified() {
+      return signedIn() && request.auth.token.email_verified == true;
+    }
+
+    // 회원 정보(이름, 계좌, 숨긴 모임, 아이디 찾기 설정): 본인만 읽고 쓴다.
+    match /users/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    // 모임. 게스트는 로그인 없이 코드로 참여하므로 모임 문서 읽기·수정은
+    // 열어 두되, 목록 조회는 코드 한 건 조회와 내가 참여한 모임 조회만 허용한다.
+    match /meetings/{meetingId} {
+      allow get: if true;
+      allow list: if request.query.limit <= 1
+                  || (signedIn() && request.auth.uid in resource.data.memberIds);
+      // 모임 생성은 이메일 인증을 마친 회원만, 본인을 총무로만 만들 수 있다.
+      allow create: if verified() && request.resource.data.hostId == request.auth.uid;
+      allow update: if true;
+      // 모임 취소(삭제)는 총무만, 정산 시작 전에만.
+      allow delete: if signedIn()
+                    && resource.data.hostId == request.auth.uid
+                    && resource.data.status in ['waiting', 'started'];
+    }
+
+    // 아이디 찾기. 로그인 전에 문서 id(해시)로 한 건씩만 읽을 수 있고, 목록은 막는다.
+    match /idRecoveryQuestions/{nameHash} {
+      allow get: if true;
+      allow list: if false;
+      allow write: if signedIn();
+    }
+    match /idRecovery/{answerHash} {
+      allow get: if true;
+      allow list: if false;
+      allow write: if signedIn();
+    }
+  }
+}

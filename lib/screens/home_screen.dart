@@ -7,6 +7,7 @@ import 'join_meeting_screen.dart';
 import 'my_page_screen.dart';
 import 'meeting_history_screen.dart';
 import 'package:fair_split/widgets/bouncy_button.dart';
+import 'package:fair_split/widgets/profile_required.dart';
 import 'package:fair_split/config.dart';
 import 'package:fair_split/services/gemini_receipt_service.dart';
 import 'package:fair_split/services/receipt_storage_service.dart';
@@ -23,6 +24,13 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final _authService = AuthService();
   Map<String, dynamic>? _profile;
+  bool _profileLoaded = false;
+
+  /// 프로필이 없을 때 마이페이지로 자동 이동은 한 번만 한다(돌아왔는데도
+  /// 저장하지 않았으면 안내 카드만 보여 주고 다시 끌고 가지 않는다).
+  bool _promptedProfileSetup = false;
+
+  bool get _profileMissing => _profileLoaded && isProfileMissing(_profile);
 
   @override
   void initState() {
@@ -31,8 +39,31 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _loadProfile() async {
-    final profile = await _authService.getUserProfile();
-    setState(() => _profile = profile);
+    final Map<String, dynamic>? profile;
+    try {
+      profile = await _authService.getUserProfile();
+    } catch (_) {
+      // 네트워크 오류 등으로 못 읽었을 때는 프로필이 없다고 단정하지 않는다.
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _profile = profile;
+      _profileLoaded = true;
+    });
+    // 회원가입 중에는 Auth 계정이 생기는 순간 main.dart가 회원가입 화면
+    // 아래에 홈을 먼저 그린다. 이때는 users 문서 저장 전일 수 있으므로,
+    // 홈이 맨 위 화면일 때만 마이페이지로 보낸다(아니면 안내 카드만).
+    final isCurrent = ModalRoute.of(context)?.isCurrent ?? false;
+    if (_profileMissing && !_promptedProfileSetup && isCurrent) {
+      _promptedProfileSetup = true;
+      await _openProfileSetup();
+    }
+  }
+
+  Future<void> _openProfileSetup() async {
+    await promptProfileSetup(context);
+    if (mounted) await _loadProfile();
   }
 
   Future<void> _logout() async {
@@ -91,7 +122,9 @@ class _HomeScreenState extends State<HomeScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             // 프로필 카드
-            if (_profile != null)
+            if (_profileMissing)
+              _ProfileMissingCard(onTap: _openProfileSetup)
+            else if (_profile != null)
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(20),
@@ -128,7 +161,10 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              _profile!['email'],
+                              (_profile!['email'] ??
+                                      _authService.currentUser?.email ??
+                                      '')
+                                  .toString(),
                               style: TextStyle(
                                 color: Colors.white.withValues(alpha: 0.8),
                                 fontSize: 12,
@@ -153,7 +189,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           const SizedBox(width: 8),
                           Text(
                             _formatAccountNumber(
-                                _profile!['accountNumber'] ?? ''),
+                                (_profile!['accountNumber'] ?? '').toString()),
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 13,
@@ -254,6 +290,45 @@ class _HomeScreenState extends State<HomeScreen> {
       return '${parts[0]}  ${parts[2]}  (${parts[1]})';
     }
     return raw;
+  }
+}
+
+/// 프로필(users 문서)이 없을 때 프로필 카드 자리에 보여 주는 안내.
+class _ProfileMissingCard extends StatelessWidget {
+  final VoidCallback onTap;
+
+  const _ProfileMissingCard({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0xFFFFF4E5),
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: const Padding(
+          padding: EdgeInsets.all(20),
+          child: Row(
+            children: [
+              Icon(Icons.info_outline_rounded, color: Colors.orange),
+              SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  profileRequiredMessage,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF8A4B00),
+                  ),
+                ),
+              ),
+              Icon(Icons.chevron_right_rounded, color: Colors.orange),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

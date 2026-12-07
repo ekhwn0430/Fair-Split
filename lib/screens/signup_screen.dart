@@ -106,9 +106,14 @@ class _SignupScreenState extends State<SignupScreen> {
       final mailError = await sendVerificationEmail();
       if (mounted) {
         final messenger = ScaffoldMessenger.of(context);
-        Navigator.pushReplacement(
+        // 가입 중 Auth 계정이 생기는 순간 main.dart가 이 화면 아래 루트를
+        // 이미 홈으로 바꿔 둔다. pushReplacement를 쓰면 홈이 두 개 쌓이므로
+        // (뒤로가기 시 홈이 한 번 더 나옴) 쌓인 화면을 모두 지우고 홈 하나만
+        // 남긴다. 새 홈은 users 문서 저장이 끝난 뒤 프로필을 읽는다.
+        Navigator.pushAndRemoveUntil(
           context,
           MaterialPageRoute(builder: (_) => const HomeScreen()),
+          (_) => false,
         );
         messenger.showSnackBar(
           SnackBar(

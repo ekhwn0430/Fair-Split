@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import 'meeting_room_screen.dart';
 import 'dart:math';
 import 'package:fair_split/services/error_messages.dart';
+import 'package:fair_split/widgets/profile_required.dart';
 
 class CreateMeetingScreen extends StatefulWidget {
   const CreateMeetingScreen({super.key});
@@ -56,13 +57,20 @@ class _CreateMeetingScreenState extends State<CreateMeetingScreen> {
     try {
       final user = _authService.currentUser;
       final profile = await _authService.getUserProfile();
+      if (profile == null || isProfileMissing(profile)) {
+        if (mounted) {
+          setState(() => _isLoading = false);
+          await promptProfileSetup(context);
+        }
+        return;
+      }
       final code = _generateCode();
 
       final docRef = await _db.collection('meetings').add({
         'name': _meetingNameController.text.trim(),
         'code': code,
         'hostId': user!.uid,
-        'hostName': profile!['name'],
+        'hostName': profile['name'],
         'createdAt': FieldValue.serverTimestamp(),
         'startedAt': null,
         'status': 'waiting',
@@ -98,7 +106,7 @@ class _CreateMeetingScreenState extends State<CreateMeetingScreen> {
       }
     }
 
-    setState(() => _isLoading = false);
+    if (mounted) setState(() => _isLoading = false);
   }
 
   void _showCodeDialog(String code, String meetingName) {

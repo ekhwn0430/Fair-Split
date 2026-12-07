@@ -40,7 +40,7 @@ String friendlyErrorMessage(Object error) {
       case 'deadline-exceeded':
         return '서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.';
       case 'not-found':
-        return '모임 정보를 찾을 수 없습니다.';
+        return '요청한 정보를 찾을 수 없습니다.';
     }
     return '서버 처리 중 문제가 생겼습니다. 다시 시도해 주세요.';
   }

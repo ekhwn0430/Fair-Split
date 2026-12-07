@@ -40,6 +40,9 @@ class _GuestJoinScreenState extends State<GuestJoinScreen> {
       final query = await _db
           .collection('meetings')
           .where('code', isEqualTo: code)
+          // 보안 규칙이 코드 조회를 한 건으로만 허용한다(모임 목록 전체를
+          // 내려받지 못하게).
+          .limit(1)
           .get();
 
       if (query.docs.isEmpty) {
