@@ -106,6 +106,10 @@ class _ReceiptEditScreenState extends State<ReceiptEditScreen> {
   @override
   void setState(VoidCallback fn) {
     super.setState(fn);
+    _emitDraft();
+  }
+
+  void _emitDraft() {
     widget.onDraftChanged?.call(
       ReceiptDraft(
         source: 'scan',
@@ -159,6 +163,8 @@ class _ReceiptEditScreenState extends State<ReceiptEditScreen> {
   bool get _isValid => _items.every((item) => item.isValid);
 
   void _confirm() {
+    // 다음 단계에서 뒤로 돌아왔을 때 지금 값 그대로 다시 열 수 있게 한다.
+    _emitDraft();
     Navigator.of(context).pop(
       ReceiptWorkingSet(
         items: [for (final item in _items) item.toSettlementItem()],

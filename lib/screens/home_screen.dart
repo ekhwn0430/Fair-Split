@@ -1,3 +1,4 @@
+import 'package:fair_split/widgets/email_verification_gate.dart';
 import 'package:flutter/material.dart';
 import 'package:fair_split/services/auth_service.dart';
 import 'login_screen.dart';
@@ -179,7 +180,10 @@ class _HomeScreenState extends State<HomeScreen> {
               title: '모임 생성',
               subtitle: '새로운 술자리를 만들고 코드를 공유하세요',
               color: const Color(0xFF1D9E75),
-              onTap: () {
+              onTap: () async {
+                // 이메일 인증을 마친 계정만 모임을 만들 수 있다.
+                if (!await ensureEmailVerified(context)) return;
+                if (!context.mounted) return;
                 Navigator.push(
                   context,
                   MaterialPageRoute(
@@ -193,7 +197,10 @@ class _HomeScreenState extends State<HomeScreen> {
               title: '모임 참여',
               subtitle: '6자리 코드로 술자리에 참여하세요',
               color: const Color(0xFF3D7EFF),
-              onTap: () {
+              onTap: () async {
+                // 이메일 인증을 마친 계정만 모임에 참여할 수 있다(게스트 참여는 별도).
+                if (!await ensureEmailVerified(context)) return;
+                if (!context.mounted) return;
                 Navigator.push(
                   context,
                   MaterialPageRoute(

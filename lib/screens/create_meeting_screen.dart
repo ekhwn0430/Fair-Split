@@ -77,6 +77,9 @@ class _CreateMeetingScreenState extends State<CreateMeetingScreen> {
             // 시작한다. 참여자 입력 화면(STEP 2)에서 바꿀 수 있다.
             'drinkAlcohol': true,
             'eatFood': true,
+            // 총무를 결제자로 정산할 때 쓸 계좌(회원가입 때 등록한 값).
+            if (profile['accountNumber'] is String)
+              'account': profile['accountNumber'],
           }
         },
       });

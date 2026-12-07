@@ -84,6 +84,7 @@ class ParticipantInputDraft {
     required this.participants,
     this.payerId,
     this.startTime,
+    this.endTime,
   });
 
   /// 항목(개인 주문 배정 포함)·영수증 총액·결제 시각.
@@ -94,6 +95,9 @@ class ParticipantInputDraft {
   /// 영수증만으로 정산할 때 총무가 고른 술자리 시작 시각.
   final TimeOfDay? startTime;
 
+  /// 영수증에 결제 시각이 없을 때 총무가 고른 술자리 종료 시각.
+  final TimeOfDay? endTime;
+
   Map<String, Object?> toJson() => {
     'items': [for (final item in workingSet.items) _itemToJson(item)],
     'totalAmount': workingSet.totalAmount,
@@ -101,6 +105,7 @@ class ParticipantInputDraft {
     'participants': [for (final p in participants) _participantToJson(p)],
     'payerId': payerId,
     'startTime': _timeToJson(startTime),
+    'endTime': _timeToJson(endTime),
   };
 
   static ParticipantInputDraft? fromJson(Object? json) {
@@ -124,6 +129,7 @@ class ParticipantInputDraft {
       ],
       payerId: json['payerId'] as String?,
       startTime: _timeFromJson(json['startTime']),
+      endTime: _timeFromJson(json['endTime']),
     );
   }
 }

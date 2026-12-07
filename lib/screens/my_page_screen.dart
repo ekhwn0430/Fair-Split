@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:fair_split/services/account_recovery_service.dart';
+import 'package:fair_split/services/account_validation.dart';
+import 'package:fair_split/widgets/email_verification_gate.dart';
 import 'package:fair_split/services/auth_service.dart';
 import 'package:fair_split/services/error_messages.dart';
 
@@ -21,18 +25,39 @@ class _MyPageScreenState extends State<MyPageScreen> {
   Map<String, dynamic>? _profile;
 
   String _selectedBank = 'KB국민은행';
+  String? _accountError;
+  String? _holderError;
 
-  final List<String> _majorBanks = [
-    'KB국민은행', '신한은행', '우리은행', '하나은행', 'NH농협은행',
-    'IBK기업은행', '카카오뱅크', '토스뱅크', '케이뱅크', 'SC제일은행',
-    'Sh수협은행', 'iM뱅크',
-  ];
+  /// 아이디 찾기 질문. 답은 원문을 저장하지 않으므로 바꿀 때만 입력받는다.
+  final _questionController = TextEditingController();
+  final _answerController = TextEditingController();
+  String? _questionError;
+  String? _answerError;
 
-  final List<String> _otherBanks = [
-    'BNK부산은행', 'BNK경남은행', '광주은행', '전북은행', '제주은행',
-    '지역농·축협', '우체국', '새마을금고', '신협', '저축은행',
-    '산림조합', 'KDB산업은행',
-  ];
+  bool get _emailVerified =>
+      _authService.currentUser?.emailVerified ?? false;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _accountNumberController.dispose();
+    _accountHolderController.dispose();
+    _questionController.dispose();
+    _answerController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _verifyEmail() async {
+    await ensureEmailVerified(context);
+    if (mounted) setState(() {});
+  }
+
+  /// 목록에 없는 은행명이 저장돼 있어도(예전 데이터) 화면이 깨지지 않게
+  /// 그 이름을 선택지에 더한다.
+  List<String> get _extraBanks =>
+      majorBanks.contains(_selectedBank) || otherBanks.contains(_selectedBank)
+          ? const []
+          : [_selectedBank];
 
   @override
   void initState() {
@@ -43,6 +68,7 @@ class _MyPageScreenState extends State<MyPageScreen> {
   Future<void> _loadProfile() async {
     setState(() => _isLoading = true);
     final profile = await _authService.getUserProfile();
+    if (!mounted) return;
     if (profile != null) {
       setState(() {
         _profile = profile;
@@ -50,27 +76,97 @@ class _MyPageScreenState extends State<MyPageScreen> {
         final accountRaw = profile['accountNumber'] ?? '';
         final parts = accountRaw.split('|');
         if (parts.length == 3) {
-          _selectedBank = parts[0];
+          if (parts[0].trim().isNotEmpty) _selectedBank = parts[0].trim();
           _accountHolderController.text = parts[1];
           _accountNumberController.text = parts[2];
         } else {
           _accountNumberController.text = accountRaw;
         }
+        _questionController.text =
+            (profile['recoveryQuestion'] ?? '').toString();
+        // 예금주가 비어 있으면 가입 이름으로 채워 둔다.
+        if (_accountHolderController.text.trim().isEmpty) {
+          _accountHolderController.text = _nameController.text;
+        }
       });
     }
-    setState(() => _isLoading = false);
+    if (mounted) setState(() => _isLoading = false);
+  }
+
+  /// 아이디 찾기 질문·답 입력의 문제. 답을 입력했을 때만 질문·답을 새로
+  /// 저장한다. 이름이나 질문을 바꿨는데 답이 비어 있으면 막는다(답 원문이
+  /// 없어서 새 이름·질문으로 다시 만들 수 없다).
+  ({String? question, String? answer}) _recoveryErrors() {
+    final answer = _answerController.text;
+    final question = _questionController.text.trim();
+    final savedQuestion = (_profile?['recoveryQuestion'] ?? '').toString();
+    final hasRecovery = _profile?['recoveryAnswerHash'] != null;
+    final nameChanged =
+        _nameController.text.trim() != (_profile?['name'] ?? '').toString();
+    if (answer.trim().isNotEmpty) {
+      return (
+        question: recoveryQuestionError(question),
+        answer: recoveryAnswerError(answer),
+      );
+    }
+    if (question != savedQuestion && question.isNotEmpty) {
+      return (question: null, answer: '질문을 바꾸려면 답도 입력해주세요');
+    }
+    if (nameChanged && hasRecovery) {
+      return (question: null, answer: '이름을 바꾸면 아이디 찾기 답을 다시 입력해야 해요');
+    }
+    return (question: null, answer: null);
   }
 
   Future<void> _saveProfile() async {
-    setState(() => _isLoading = true);
+    final accountError = accountNumberError(_accountNumberController.text);
+    final holderError = accountHolderError(_accountHolderController.text);
+    final recovery = _recoveryErrors();
+    if (accountError != null ||
+        holderError != null ||
+        recovery.question != null ||
+        recovery.answer != null) {
+      setState(() {
+        _accountError = accountError;
+        _holderError = holderError;
+        _questionError = recovery.question;
+        _answerError = recovery.answer;
+      });
+      return;
+    }
+    setState(() {
+      _accountError = null;
+      _holderError = null;
+      _questionError = null;
+      _answerError = null;
+      _isLoading = true;
+    });
     try {
       final uid = _authService.currentUser!.uid;
       await _db.collection('users').doc(uid).update({
         'name': _nameController.text.trim(),
-        'accountNumber':
-        '$_selectedBank|${_accountHolderController.text.trim()}|${_accountNumberController.text.trim()}',
+        'accountNumber': encodeStoredAccount(
+          bankName: _selectedBank,
+          accountHolder: _accountHolderController.text,
+          accountNumber: _accountNumberController.text,
+        ),
       });
-      setState(() => _isEditing = false);
+      if (_answerController.text.trim().isNotEmpty) {
+        await AccountRecoveryService().saveRecovery(
+          uid: uid,
+          name: _nameController.text.trim(),
+          email: _authService.currentUser?.email ?? '',
+          question: _questionController.text,
+          answer: _answerController.text,
+        );
+        _answerController.clear();
+      }
+      final refreshed = await _authService.getUserProfile();
+      if (!mounted) return;
+      setState(() {
+        _profile = refreshed ?? _profile;
+        _isEditing = false;
+      });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('프로필이 저장됐어요!')),
@@ -83,7 +179,7 @@ class _MyPageScreenState extends State<MyPageScreen> {
         );
       }
     }
-    setState(() => _isLoading = false);
+    if (mounted) setState(() => _isLoading = false);
   }
 
   @override
@@ -143,6 +239,19 @@ class _MyPageScreenState extends State<MyPageScreen> {
                       fontSize: 14,
                     ),
                   ),
+                  const SizedBox(height: 6),
+                  if (_emailVerified)
+                    const Text(
+                      '이메일 인증 완료',
+                      style: TextStyle(fontSize: 12, color: Color(0xFF1D9E75)),
+                    )
+                  else
+                    TextButton.icon(
+                      onPressed: _verifyEmail,
+                      icon: const Icon(Icons.mark_email_unread_outlined, size: 18),
+                      label: const Text('이메일 인증하기'),
+                      style: TextButton.styleFrom(foregroundColor: Colors.orange),
+                    ),
                 ],
               ),
             ),
@@ -178,7 +287,7 @@ class _MyPageScreenState extends State<MyPageScreen> {
                   child: Text('── 주요 은행 ──',
                       style: TextStyle(color: Colors.grey, fontSize: 13)),
                 ),
-                ..._majorBanks.map((bank) => DropdownMenuItem(
+                ...[..._extraBanks, ...majorBanks].map((bank) => DropdownMenuItem(
                   value: bank,
                   child: Text(bank),
                 )),
@@ -188,7 +297,7 @@ class _MyPageScreenState extends State<MyPageScreen> {
                   child: Text('── 추가 은행 ──',
                       style: TextStyle(color: Colors.grey, fontSize: 13)),
                 ),
-                ..._otherBanks.map((bank) => DropdownMenuItem(
+                ...otherBanks.map((bank) => DropdownMenuItem(
                   value: bank,
                   child: Text(bank),
                 )),
@@ -207,10 +316,11 @@ class _MyPageScreenState extends State<MyPageScreen> {
             TextField(
               controller: _accountHolderController,
               enabled: _isEditing,
-              decoration: const InputDecoration(
-                prefixIcon: Icon(Icons.person_outline, size: 20),
+              decoration: InputDecoration(
+                prefixIcon: const Icon(Icons.person_outline, size: 20),
                 hintText: '예금주 이름',
                 labelText: '예금주',
+                errorText: _holderError,
               ),
             ),
             const SizedBox(height: 12),
@@ -220,10 +330,45 @@ class _MyPageScreenState extends State<MyPageScreen> {
               controller: _accountNumberController,
               enabled: _isEditing,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                prefixIcon: Icon(Icons.account_balance, size: 20),
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: InputDecoration(
+                prefixIcon: const Icon(Icons.account_balance, size: 20),
                 hintText: '계좌번호 (- 없이)',
                 labelText: '계좌번호',
+                errorText: _accountError,
+              ),
+            ),
+            const SizedBox(height: 24),
+
+            // 아이디 찾기 질문
+            _SectionTitle(title: '아이디 찾기 질문'),
+            const SizedBox(height: 4),
+            Text(
+              _profile?['recoveryAnswerHash'] == null
+                  ? '아직 설정하지 않았어요. 이메일을 잊었을 때 쓸 질문과 답을 만들어 주세요.'
+                  : '답은 안전하게 암호화해서 저장해요. 바꿀 때만 새 답을 입력하세요.',
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _questionController,
+              enabled: _isEditing,
+              decoration: InputDecoration(
+                prefixIcon: const Icon(Icons.help_outline, size: 20),
+                labelText: '질문',
+                hintText: '남이 추측하기 어려운 질문',
+                errorText: _questionError,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _answerController,
+              enabled: _isEditing,
+              decoration: InputDecoration(
+                prefixIcon: const Icon(Icons.key_outlined, size: 20),
+                labelText: '답',
+                hintText: '바꿀 때만 입력',
+                errorText: _answerError,
               ),
             ),
             const SizedBox(height: 32),

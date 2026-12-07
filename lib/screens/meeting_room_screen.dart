@@ -54,6 +54,31 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
   String get _myId =>
       widget.guestId ?? _authService.currentUser?.uid ?? 'unknown';
 
+  @override
+  void initState() {
+    super.initState();
+    _syncMyAccount();
+  }
+
+  /// 회원가입 때 등록한 내 계좌를 모임 멤버 정보에 올려 둔다. 총무가 나를
+  /// 결제자로 고르면 이 계좌가 자동으로 채워진다. 마이페이지에서 계좌를
+  /// 바꿨어도 모임방에 들어올 때마다 최신 값으로 맞춘다. 게스트는 없다.
+  Future<void> _syncMyAccount() async {
+    if (widget.guestId != null) return;
+    final uid = _authService.currentUser?.uid;
+    if (uid == null) return;
+    try {
+      final profile = await _authService.getUserProfile();
+      final account = profile?['accountNumber'];
+      if (account is! String || parseStoredAccount(account) == null) return;
+      await _db.collection('meetings').doc(widget.meetingId).update({
+        'members.$uid.account': account,
+      });
+    } catch (_) {
+      // 계좌를 못 올려도 모임방은 그대로 쓴다(결제자 계좌는 직접 입력 가능).
+    }
+  }
+
   void _showAddOrderDialog() {
     _orderNameController.clear();
     _orderPriceController.clear();
@@ -211,6 +236,59 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
     await _openSettlement(latest.data() ?? data);
   }
 
+  /// 총무: 잘못 만든 모임 등을 정산 전에 취소한다. 모임 정보를 지우므로
+  /// 참여자 화면에는 '총무가 모임을 취소했어요'가 뜨고, 모두의 이력에서
+  /// 사라진다.
+  Future<void> _cancelMeeting() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('모임을 취소할까요?'),
+        content: const Text(
+          '모임과 참여자 기록이 모두 삭제되고, 참여자 화면에도 취소되었다고 '
+          '표시됩니다. 되돌릴 수 없어요.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('아니요'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: const Text('모임 취소'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _isLoading = true);
+    try {
+      final ref = _db.collection('meetings').doc(widget.meetingId);
+      final latest = await ref.get();
+      final status = latest.data()?['status'];
+      if (status != 'waiting' && status != 'started') {
+        throw StateError('정산이 시작된 모임은 취소할 수 없어요.');
+      }
+      await ref.delete();
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('모임을 취소했어요.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            e is StateError ? e.message : '모임을 취소하지 못했습니다. ${friendlyErrorMessage(e)}',
+          ),
+        ),
+      );
+    }
+  }
+
   /// 총무: 정산을 취소하고 '술자리 진행 중'으로 되돌린다. 참여자 입력이 다시
   /// 열린다. 정산 결과는 지우고, 이미 보낸 사람의 송금 완료 표시는 남긴다.
   Future<void> _cancelSettlement() async {
@@ -258,8 +336,11 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
     final members = data['members'] as Map<String, dynamic>? ?? {};
     final participants = <Participant>[];
     final hints = <String, List<String>>{};
+    final accounts = <String, BankAccount>{};
     for (final entry in members.entries) {
       final member = entry.value as Map<String, dynamic>;
+      final account = parseStoredAccount(member['account']);
+      if (account != null) accounts[entry.key] = account;
       participants.add(
         Participant(
           id: entry.key,
@@ -302,6 +383,7 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
             personalOrderHints: hints,
             payerId: _myId,
             payerAccount: hostAccount,
+            memberAccounts: accounts,
           ),
         ),
       ),
@@ -354,7 +436,11 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
             return const Center(child: CircularProgressIndicator());
           }
 
-          final data = snapshot.data!.data() as Map<String, dynamic>;
+          final data = snapshot.data!.data() as Map<String, dynamic>?;
+          if (data == null) {
+            // 총무가 모임을 취소(삭제)했다.
+            return const _CancelledNotice();
+          }
           final members = data['members'] as Map<String, dynamic>? ?? {};
           final status = data['status'] ?? 'waiting';
           // 정산 중·정산 완료에는 참여자가 자기 정보를 바꿀 수 없다.
@@ -859,10 +945,59 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                     ),
                   );
                 }),
+
+                // 총무 전용: 정산 전까지는 모임을 취소(삭제)할 수 있다.
+                if (widget.isHost &&
+                    (status == 'waiting' || status == 'started')) ...[
+                  const SizedBox(height: 24),
+                  Center(
+                    child: TextButton.icon(
+                      onPressed: _isLoading ? null : _cancelMeeting,
+                      icon: const Icon(Icons.delete_outline),
+                      label: const Text('모임 취소'),
+                      style: TextButton.styleFrom(foregroundColor: Colors.red),
+                    ),
+                  ),
+                ],
               ],
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+/// 총무가 모임을 취소해 모임 정보가 사라졌을 때 참여자 화면에 보여준다.
+class _CancelledNotice extends StatelessWidget {
+  const _CancelledNotice();
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.event_busy, size: 56, color: Colors.grey),
+            const SizedBox(height: 16),
+            const Text(
+              '총무가 모임을 취소했어요',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              '이 모임의 기록은 모두 삭제되었습니다.',
+              style: TextStyle(color: Colors.grey),
+            ),
+            const SizedBox(height: 24),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('나가기'),
+            ),
+          ],
+        ),
       ),
     );
   }

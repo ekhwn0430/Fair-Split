@@ -58,7 +58,15 @@ class _PaymentScreenState extends State<PaymentScreen> {
             return const Center(child: CircularProgressIndicator());
           }
 
-          final data = snapshot.data!.data() as Map<String, dynamic>;
+          final data = snapshot.data!.data() as Map<String, dynamic>?;
+          if (data == null) {
+            return const Center(
+              child: Text(
+                '모임 정보를 찾을 수 없어요.',
+                style: TextStyle(color: Colors.grey, fontSize: 15),
+              ),
+            );
+          }
           final allMembers = data['members'] as Map<String, dynamic>? ?? {};
           final myId = widget.myId ?? _authService.currentUser?.uid ?? '';
 

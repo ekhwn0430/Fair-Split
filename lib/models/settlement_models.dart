@@ -235,6 +235,7 @@ class MeetingContext {
     this.personalOrderHints = const {},
     this.payerId,
     this.payerAccount,
+    this.memberAccounts = const {},
   });
 
   final String meetingId;
@@ -251,6 +252,10 @@ class MeetingContext {
   /// 기본 결제자(총무)와 회원가입 때 등록한 계좌.
   final String? payerId;
   final BankAccount? payerAccount;
+
+  /// 참여자 id → 회원가입 때 등록한 계좌. 결제자를 다른 사람으로 바꾸면 그
+  /// 사람 계좌를 채운다. 게스트는 없다.
+  final Map<String, BankAccount> memberAccounts;
 }
 
 /// 정산에 참여하는 사람 한 명.

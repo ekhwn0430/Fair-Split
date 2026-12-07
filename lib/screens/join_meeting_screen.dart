@@ -48,19 +48,28 @@ class _JoinMeetingScreenState extends State<JoinMeetingScreen> {
       }
 
       final meetingDoc = query.docs.first;
+      final existingMembers =
+          meetingDoc.data()['members'] as Map<String, dynamic>? ?? const {};
 
-      await _db.collection('meetings').doc(meetingDoc.id).update({
-        'memberIds': FieldValue.arrayUnion([user!.uid]),
-        'members.${user.uid}': {
-          'name': profile!['name'],
-          'joinedAt': FieldValue.serverTimestamp(),
-          // 도착 시각은 모임방의 '도착했어요!' 버튼을 누를 때 기록한다.
-          // 코드로 미리 들어온 사람의 참석 시간이 길게 잡히지 않게 한다.
-          'arrivedAt': null,
-          'drinkAlcohol': false,
-          'eatFood': true,
-        }
-      });
+      // 이미 참여한 모임에 코드를 다시 입력한 경우, 기존 기록(도착 시각·
+      // 체크 항목·송금 표시)을 지우지 않고 모임방으로만 들어간다.
+      if (!existingMembers.containsKey(user!.uid)) {
+        await _db.collection('meetings').doc(meetingDoc.id).update({
+          'memberIds': FieldValue.arrayUnion([user.uid]),
+          'members.${user.uid}': {
+            'name': profile!['name'],
+            'joinedAt': FieldValue.serverTimestamp(),
+            // 도착 시각은 모임방의 '도착했어요!' 버튼을 누를 때 기록한다.
+            // 코드로 미리 들어온 사람의 참석 시간이 길게 잡히지 않게 한다.
+            'arrivedAt': null,
+            'drinkAlcohol': false,
+            'eatFood': true,
+            // 총무가 이 참여자를 결제자로 고르면 쓸 계좌.
+            if (profile['accountNumber'] is String)
+              'account': profile['accountNumber'],
+          }
+        });
+      }
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

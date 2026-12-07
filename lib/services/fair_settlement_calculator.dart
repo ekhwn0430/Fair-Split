@@ -283,6 +283,47 @@ DateTime resolveTimeOfDay(TimeOfDay time, DateTime end) {
   return candidate;
 }
 
+/// 날짜 없는 [time]을 [start] 이후의 가장 가까운 시각으로 해석한다.
+/// 예: 시작이 23:00이고 종료가 01:30이면 다음 날 01:30으로 본다.
+DateTime resolveTimeOfDayAfter(TimeOfDay time, DateTime start) {
+  var candidate =
+      DateTime(start.year, start.month, start.day, time.hour, time.minute);
+  if (!candidate.isAfter(start)) {
+    candidate = candidate.add(const Duration(days: 1));
+  }
+  return candidate;
+}
+
+/// 시각이 술자리 구간([start]~[end]) 안에 있는지, 밖이라면 어느 쪽인지.
+enum SessionPosition { inside, beforeStart, afterEnd }
+
+/// 날짜 없는 [time]이 술자리 구간의 어디에 있는지 판단한다. 자정을 넘기는
+/// 술자리도 다룬다. 구간 밖이면 시작과 종료 중 더 가까운 쪽으로 본다.
+/// 예: 23:00~01:00 술자리에서 04:22는 종료 이후, 22:50은 시작 이전.
+SessionPosition sessionPositionOf(
+  TimeOfDay time,
+  DateTime start,
+  DateTime end,
+) {
+  const day = 24 * 60;
+  final length = end.difference(start).inMinutes;
+  if (length <= 0) return SessionPosition.inside;
+  if (length >= day) return SessionPosition.inside;
+  final offset =
+      ((time.hour * 60 + time.minute) - (start.hour * 60 + start.minute)) % day;
+  if (offset <= length) return SessionPosition.inside;
+  final afterEnd = offset - length;
+  final beforeStart = day - offset;
+  return afterEnd <= beforeStart
+      ? SessionPosition.afterEnd
+      : SessionPosition.beforeStart;
+}
+
+/// 술자리 시작부터 [time]까지 몇 분이 지났는지(자정 넘김 포함).
+int minutesFromSessionStart(TimeOfDay time, DateTime start) =>
+    ((time.hour * 60 + time.minute) - (start.hour * 60 + start.minute)) %
+    (24 * 60);
+
 /// [amount]를 [weights] 비율대로 정수 분배한다(최대 나머지 방식).
 ///
 /// 반환값의 합은 항상 [amount]이고, 나머지 1원들은 소수점 이하가 큰 사람부터,

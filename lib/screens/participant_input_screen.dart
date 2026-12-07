@@ -7,6 +7,7 @@ import '../services/fair_settlement_calculator.dart';
 import '../services/settlement_draft_store.dart';
 import '../theme/app_theme.dart';
 import '../widgets/payer_account_section.dart';
+import '../widgets/session_time_picker.dart';
 import '../widgets/settlement_step_indicator.dart';
 import 'settlement_result_screen.dart';
 
@@ -36,6 +37,7 @@ class ParticipantInputScreen extends StatefulWidget {
     meetingId: meeting?.meetingId,
     defaultPayerId: meeting?.payerId,
     defaultPayerAccount: meeting?.payerAccount,
+    memberAccounts: meeting?.memberAccounts ?? const {},
   );
 
   const ParticipantInputScreen({
@@ -47,6 +49,7 @@ class ParticipantInputScreen extends StatefulWidget {
     this.meetingId,
     this.defaultPayerId,
     this.defaultPayerAccount,
+    this.memberAccounts = const {},
     this.draftStore,
     this.restoredDraft,
   });
@@ -77,6 +80,9 @@ class ParticipantInputScreen extends StatefulWidget {
   final String? defaultPayerId;
   final BankAccount? defaultPayerAccount;
 
+  /// 참여자 id → 회원가입 때 등록한 계좌. 결제자로 고르면 이 계좌를 채운다.
+  final Map<String, BankAccount> memberAccounts;
+
   @override
   State<ParticipantInputScreen> createState() => _ParticipantInputScreenState();
 }
@@ -92,13 +98,21 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
   /// 영수증만으로 들어왔을 때 총무가 고르는 술자리 시작 시각.
   TimeOfDay? _startTime;
 
+  /// 영수증에 결제 시각이 없을 때 총무가 고르는 술자리 종료 시각.
+  TimeOfDay? _endTime;
+
   @override
   void initState() {
     super.initState();
     _items = List.of(widget.workingSet.items);
     final restored = widget.restoredDraft;
     if (restored != null && restored.participants.isNotEmpty) {
-      _items = List.of(restored.workingSet.items);
+      // 영수증 단계로 돌아가 항목을 고쳤을 수 있으므로 항목은 지금 넘어온
+      // 값을 쓰고, 같은 항목의 개인 주문 배정만 이어 붙인다.
+      _items = carryOverAssignments(
+        widget.workingSet.items,
+        restored.workingSet.items,
+      );
       for (final participant in restored.participants) {
         final editable = _EditableParticipant.from(participant);
         final account = participant.bankAccount;
@@ -108,10 +122,13 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
             ..accountHolder.text = account.accountHolder
             ..accountNumber.text = account.accountNumber;
         }
+        _fillRegisteredAccount(editable);
         _participants.add(editable..addListener(_onChanged));
       }
       _payerId = restored.payerId;
       _startTime = restored.startTime;
+      _endTime = restored.endTime;
+      _clampAllToSession();
       return;
     }
     if (widget.initialParticipants.isEmpty) {
@@ -119,9 +136,9 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
       return;
     }
     for (final participant in widget.initialParticipants) {
-      _participants.add(
-        _EditableParticipant.from(participant)..addListener(_onChanged),
-      );
+      final editable = _EditableParticipant.from(participant);
+      _fillRegisteredAccount(editable);
+      _participants.add(editable..addListener(_onChanged));
     }
     _items = prefillAssignments(
       _items,
@@ -139,7 +156,59 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
           ..accountNumber.text = account.accountNumber;
       }
     }
+    // 모임방 기록 중 술자리 시작 전 도착(예: 총무는 모임을 만들 때 도착으로
+    // 기록된다)은 '시작부터'로 보여준다.
+    _clampAllToSession();
   }
+
+  /// 회원가입 때 등록한 계좌가 있고 입력칸이 비어 있으면 채운다. 결제자로
+  /// 고르는 순간 그 사람 계좌가 바로 보이게 미리 넣어 둔다.
+  void _fillRegisteredAccount(_EditableParticipant participant) {
+    final account = widget.memberAccounts[participant.id];
+    if (account == null) return;
+    if (participant.bankName.text.trim().isNotEmpty ||
+        participant.accountHolder.text.trim().isNotEmpty ||
+        participant.accountNumber.text.trim().isNotEmpty) {
+      return;
+    }
+    participant
+      ..bankName.text = account.bankName
+      ..accountHolder.text = account.accountHolder
+      ..accountNumber.text = account.accountNumber;
+  }
+
+  /// 결제자 계좌번호를 입력했는데 형식이 틀렸으면 정산을 막는다.
+  String? get _payerAccountProblem {
+    final payerId = _payerId;
+    if (payerId == null) return null;
+    for (final participant in _participants) {
+      if (participant.id == payerId) {
+        return PayerAccountSection.numberErrorOf(participant.accountNumber.text);
+      }
+    }
+    return null;
+  }
+
+  /// 술자리 시작 전 도착·종료 후 퇴장을 '시작부터'/'끝까지'로 바꾼다.
+  /// 바꾼 개수를 돌려준다.
+  int _clampAllToSession() {
+    final start = _sessionStart;
+    final end = _sessionEnd;
+    var count = 0;
+    for (final participant in _participants) {
+      count += participant.clampToSession(start, end);
+    }
+    return count;
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  String _formatTime(DateTime time) =>
+      TimeOfDay.fromDateTime(time).format(context);
 
   @override
   void dispose() {
@@ -185,6 +254,7 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
         ],
         payerId: _payerId,
         startTime: _startTime,
+        endTime: _endTime,
       ),
     );
   }
@@ -310,56 +380,194 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
     ).where((problem) => !problem.contains('배정됐습니다')).toList();
   }
 
+  /// 도착·퇴장 시각이 서로 맞지 않는 경우. 정산을 막는다.
+  List<String> get _timeProblems {
+    final start = _sessionStart;
+    final end = _sessionEnd;
+    if (start == null || end == null) return const [];
+    final length = end.difference(start).inMinutes;
+    final problems = <String>[];
+    for (final participant in _participants) {
+      final name = participant.displayName;
+      final join = participant.joinMinutes(start);
+      final leave = participant.leaveMinutes(start);
+      if (join != null && join >= length) {
+        problems.add('$name의 도착 시각이 술자리 종료 이후예요.');
+      } else if (leave != null && leave <= 0) {
+        problems.add('$name의 퇴장 시각이 술자리 시작 이전이에요.');
+      } else if (join != null && leave != null && leave <= join) {
+        problems.add('$name의 퇴장 시각이 도착 시각보다 빨라요.');
+      }
+    }
+    return problems;
+  }
+
   bool get _isValid =>
       _participants.isNotEmpty &&
       _participants.every((p) => p.isValid) &&
       _allPersonalOrdersAssigned &&
-      _checkProblems.isEmpty;
+      _checkProblems.isEmpty &&
+      _timeProblems.isEmpty &&
+      _payerAccountProblem == null;
 
+  /// 술자리 종료 시각: 영수증 결제 시각, 없으면 총무가 고른 종료 시각.
+  DateTime? get _sessionEnd {
+    final paidAt = widget.workingSet.paidAt;
+    if (paidAt != null) return paidAt;
+    final endTime = _endTime;
+    if (endTime == null) return null;
+    final fixedStart = widget.startedAt;
+    if (fixedStart != null) return resolveTimeOfDayAfter(endTime, fixedStart);
+    final startTime = _startTime;
+    final now = DateTime.now();
+    if (startTime != null) {
+      return resolveTimeOfDayAfter(endTime, resolveTimeOfDay(startTime, now));
+    }
+    return resolveTimeOfDay(endTime, now);
+  }
+
+  /// 술자리 시작 시각: 모임방 기록, 없으면 총무가 고른 시작 시각.
   DateTime? get _sessionStart {
     final fixed = widget.startedAt;
     if (fixed != null) return fixed;
     final time = _startTime;
-    final end = widget.workingSet.paidAt;
+    final end = _sessionEnd;
     if (time == null || end == null) return null;
     return resolveTimeOfDay(time, end);
   }
 
   Future<void> _pickStartTime() async {
-    final picked = await showTimePicker(
+    final pick = await showSessionTimePicker(
       context: context,
-      helpText: '시간 선택',
-      cancelText: '취소',
-      confirmText: '확인',
       initialTime: _startTime ?? TimeOfDay.now(),
     );
-    if (picked != null) setState(() => _startTime = picked);
+    final time = pick?.time;
+    if (time == null || !mounted) return;
+    final end = _sessionEnd;
+    if (end != null && time == TimeOfDay.fromDateTime(end)) {
+      _showMessage('시작 시각은 종료 시각과 달라야 해요.');
+      return;
+    }
+    setState(() => _startTime = time);
+    _clampAfterSessionChange();
   }
 
-  Future<void> _pickLeaveTime(_EditableParticipant participant) async {
-    final picked = await showTimePicker(
+  Future<void> _pickEndTime() async {
+    final pick = await showSessionTimePicker(
       context: context,
-      helpText: '시간 선택',
-      cancelText: '취소',
-      confirmText: '확인',
-      initialTime: participant.leaveTime.value ?? TimeOfDay.now(),
+      initialTime: _endTime ?? TimeOfDay.now(),
     );
-    if (picked != null) {
-      participant.leaveTime.value = picked;
+    final time = pick?.time;
+    if (time == null || !mounted) return;
+    final start = _sessionStart ?? widget.startedAt;
+    final startTime = start == null ? _startTime : TimeOfDay.fromDateTime(start);
+    if (startTime != null && time == startTime) {
+      _showMessage('종료 시각은 시작 시각과 달라야 해요.');
+      return;
+    }
+    setState(() => _endTime = time);
+    _clampAfterSessionChange();
+  }
+
+  /// 술자리 시작·종료가 바뀐 뒤, 그 밖으로 벗어난 도착·퇴장 시각을 맞춘다.
+  void _clampAfterSessionChange() {
+    final count = _clampAllToSession();
+    if (count > 0) {
+      _showMessage(
+        '술자리 시간 밖의 도착·퇴장 시각 $count개를 \'시작부터\'/\'끝까지\'로 맞췄어요.',
+      );
     }
   }
 
   Future<void> _pickJoinTime(_EditableParticipant participant) async {
-    final picked = await showTimePicker(
+    final start = _sessionStart;
+    final end = _sessionEnd;
+    final pick = await showSessionTimePicker(
       context: context,
-      helpText: '시간 선택',
-      cancelText: '취소',
-      confirmText: '확인',
-      initialTime: participant.joinTime.value ?? TimeOfDay.now(),
+      initialTime: participant.joinTime.value ??
+          (start == null ? TimeOfDay.now() : TimeOfDay.fromDateTime(start)),
+      sessionBoundLabel: start == null
+          ? '술자리 시작부터'
+          : '술자리 시작 시각 (${_formatTime(start)})',
     );
-    if (picked != null) {
-      participant.joinTime.value = picked;
+    if (pick == null || !mounted) return;
+    final time = pick.time;
+    if (time == null) {
+      participant.setJoinTime(null);
+      return;
     }
+    if (start != null && end != null) {
+      final position = sessionPositionOf(time, start, end);
+      if (position == SessionPosition.beforeStart ||
+          minutesFromSessionStart(time, start) == 0) {
+        participant.setJoinTime(null);
+        if (position == SessionPosition.beforeStart) {
+          _showMessage(
+            '술자리 시작(${_formatTime(start)}) 전이라 \'시작부터\'로 맞췄어요.',
+          );
+        }
+        return;
+      }
+      if (position == SessionPosition.afterEnd) {
+        _showMessage('도착 시각은 술자리 종료(${_formatTime(end)}) 전이어야 해요.');
+        return;
+      }
+    }
+    if (start != null && end != null) {
+      final leave = participant.leaveMinutes(start);
+      if (leave != null && leave <= minutesFromSessionStart(time, start)) {
+        _showMessage('도착 시각은 퇴장 시각보다 빨라야 해요.');
+        return;
+      }
+    }
+    participant.setJoinTime(time);
+  }
+
+  Future<void> _pickLeaveTime(_EditableParticipant participant) async {
+    final start = _sessionStart;
+    final end = _sessionEnd;
+    final pick = await showSessionTimePicker(
+      context: context,
+      initialTime: participant.leaveTime.value ??
+          (end == null ? TimeOfDay.now() : TimeOfDay.fromDateTime(end)),
+      sessionBoundLabel: end == null
+          ? '술자리 끝까지'
+          : '술자리 종료 시각 (${_formatTime(end)})',
+    );
+    if (pick == null || !mounted) return;
+    final time = pick.time;
+    if (time == null) {
+      participant.setLeaveTime(null);
+      return;
+    }
+    if (start != null && end != null) {
+      final position = sessionPositionOf(time, start, end);
+      final length = end.difference(start).inMinutes;
+      if (position == SessionPosition.afterEnd ||
+          (position == SessionPosition.inside &&
+              minutesFromSessionStart(time, start) == length)) {
+        participant.setLeaveTime(null);
+        if (position == SessionPosition.afterEnd) {
+          _showMessage(
+            '술자리 종료(${_formatTime(end)}) 이후라 \'끝까지\'로 맞췄어요.',
+          );
+        }
+        return;
+      }
+      if (position == SessionPosition.beforeStart ||
+          minutesFromSessionStart(time, start) == 0) {
+        _showMessage('퇴장 시각은 술자리 시작(${_formatTime(start)}) 이후여야 해요.');
+        return;
+      }
+    }
+    if (start != null && end != null) {
+      final join = participant.joinMinutes(start);
+      if (join != null && minutesFromSessionStart(time, start) <= join) {
+        _showMessage('퇴장 시각은 도착 시각보다 늦어야 해요.');
+        return;
+      }
+    }
+    participant.setLeaveTime(time);
   }
 
   void _goToResult() {
@@ -371,7 +579,7 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
     // 당첨자가 바뀌지 않는다.
     final calculator = FairSettlementCalculator(
       startedAt: _sessionStart,
-      endedAt: widget.workingSet.paidAt,
+      endedAt: _sessionEnd,
       rouletteSeed: Random().nextInt(1 << 31),
     );
 
@@ -411,7 +619,9 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
               paidAt: widget.workingSet.paidAt,
               fixedStart: widget.startedAt,
               startTime: _startTime,
+              endTime: _endTime,
               onPickStart: _pickStartTime,
+              onPickEnd: _pickEndTime,
             ),
             const SizedBox(height: 12),
             for (final participant in _participants)
@@ -517,7 +727,11 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
                 ),
             ],
             const SizedBox(height: 16),
-            for (final problem in _checkProblems)
+            for (final problem in [
+              ..._timeProblems,
+              ..._checkProblems,
+              if (_payerAccountProblem != null) '결제자 계좌번호를 확인해주세요.',
+            ])
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(problem, style: const TextStyle(color: AppColors.error)),
@@ -597,6 +811,78 @@ class _EditableParticipant {
   final TextEditingController accountNumber;
 
   bool get isValid => name.text.trim().isNotEmpty;
+
+  String get displayName {
+    final trimmed = name.text.trim();
+    return trimmed.isEmpty ? '(이름 없음)' : trimmed;
+  }
+
+  /// 술자리 시작부터 도착까지 몇 분인지. '시작부터'면 null.
+  int? joinMinutes(DateTime start) {
+    final exact = _serverArrivedAt;
+    if (exact != null) return exact.difference(start).inMinutes;
+    final time = joinTime.value;
+    return time == null ? null : minutesFromSessionStart(time, start);
+  }
+
+  /// 술자리 시작부터 퇴장까지 몇 분인지. '끝까지'면 null.
+  int? leaveMinutes(DateTime start) {
+    final exact = _serverLeftAt;
+    if (exact != null) return exact.difference(start).inMinutes;
+    final time = leaveTime.value;
+    return time == null ? null : minutesFromSessionStart(time, start);
+  }
+
+  /// null이면 '도착 (시작부터)'. 모임방 기록 대신 이 값을 쓴다.
+  void setJoinTime(TimeOfDay? time) {
+    _serverArrivedAt = null;
+    joinTime.value = time;
+  }
+
+  /// null이면 '퇴장 (끝까지)'. 모임방 기록 대신 이 값을 쓴다.
+  void setLeaveTime(TimeOfDay? time) {
+    _serverLeftAt = null;
+    leaveTime.value = time;
+  }
+
+  /// 술자리 시작 전(또는 정각) 도착은 '시작부터', 종료 후(또는 정각) 퇴장은
+  /// '끝까지'로 바꾼다. 계산 결과는 같고 화면 표시만 정확해진다. 바꾼 개수를
+  /// 돌려준다.
+  int clampToSession(DateTime? start, DateTime? end) {
+    if (start == null) return 0;
+    var count = 0;
+
+    final arrived = _serverArrivedAt;
+    final join = joinTime.value;
+    final joinAtOrBeforeStart = arrived != null
+        ? !arrived.isAfter(start)
+        : join != null &&
+              end != null &&
+              (sessionPositionOf(join, start, end) ==
+                      SessionPosition.beforeStart ||
+                  minutesFromSessionStart(join, start) == 0);
+    if (joinAtOrBeforeStart) {
+      setJoinTime(null);
+      count++;
+    }
+
+    if (end != null) {
+      final left = _serverLeftAt;
+      final leave = leaveTime.value;
+      final leaveAtOrAfterEnd = left != null
+          ? !left.isBefore(end)
+          : leave != null &&
+                (sessionPositionOf(leave, start, end) ==
+                        SessionPosition.afterEnd ||
+                    minutesFromSessionStart(leave, start) ==
+                        end.difference(start).inMinutes);
+      if (leaveAtOrAfterEnd) {
+        setLeaveTime(null);
+        count++;
+      }
+    }
+    return count;
+  }
 
   void addListener(VoidCallback listener) {
     name.addListener(listener);
@@ -991,25 +1277,34 @@ class _TimeButton extends StatelessWidget {
   }
 }
 
-/// 술자리 시작·종료 시각. 종료는 영수증 결제 시각이고, 시작은 모임방
-/// 기록이 있으면 그 값을, 없으면 총무가 고른 값을 쓴다.
+/// 술자리 시작·종료 시각. 종료는 영수증 결제 시각이 있으면 그 값을, 없으면
+/// 총무가 고른 값을 쓴다. 시작은 모임방 기록이 있으면 그 값을, 없으면 총무가
+/// 고른 값을 쓴다.
 class _SessionTimeCard extends StatelessWidget {
   const _SessionTimeCard({
     required this.paidAt,
     required this.fixedStart,
     required this.startTime,
+    required this.endTime,
     required this.onPickStart,
+    required this.onPickEnd,
   });
 
   final DateTime? paidAt;
   final DateTime? fixedStart;
   final TimeOfDay? startTime;
+  final TimeOfDay? endTime;
   final VoidCallback onPickStart;
+  final VoidCallback onPickEnd;
 
   @override
   Widget build(BuildContext context) {
-    final end = paidAt;
+    final paid = paidAt;
     final start = fixedStart;
+    final buttonStyle = OutlinedButton.styleFrom(
+      minimumSize: const Size(0, 40),
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+    );
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -1037,24 +1332,76 @@ class _SessionTimeCard extends StatelessWidget {
                         ? '시작 시각 (비우면 가장 이른 도착)'
                         : '시작  ${startTime!.format(context)}',
                   ),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(0, 40),
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                  ),
+                  style: buttonStyle,
                 ),
               ),
             const SizedBox(height: 6),
-            Text(
-              end == null
-                  ? '결제 시각이 없어 참석 시간 가중치 없이 계산합니다.'
-                  : '종료  ${TimeOfDay.fromDateTime(end).format(context)} (영수증 결제 시각)',
-              style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
-            ),
+            if (paid != null)
+              Text(
+                '종료  ${TimeOfDay.fromDateTime(paid).format(context)} (영수증 결제 시각)',
+                style: const TextStyle(color: AppColors.textPrimary),
+              )
+            else ...[
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  onPressed: onPickEnd,
+                  icon: const Icon(Icons.stop, size: 18),
+                  label: Text(
+                    endTime == null
+                        ? '종료 시각 입력'
+                        : '종료  ${endTime!.format(context)} (직접 입력)',
+                  ),
+                  style: buttonStyle,
+                ),
+              ),
+              if (endTime == null) ...[
+                const SizedBox(height: 6),
+                const Text(
+                  '영수증에 결제 시각이 없어요. 종료 시각을 입력해야 참석 시간에 '
+                  '따라 나눠요. 비워 두면 참석 시간과 관계없이 계산합니다.',
+                  style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                ),
+              ],
+            ],
           ],
         ),
       ),
     );
   }
+}
+
+/// 영수증 단계에서 항목을 고친 뒤 참여자 입력으로 다시 왔을 때, 이전에
+/// 해 둔 개인 주문 배정을 같은 항목에 다시 붙인다. 같은 id, 없으면 이름·금액·
+/// 수량·분류가 모두 같은 항목을 같은 항목으로 본다. 맞는 항목이 없으면
+/// 배정 없이 둔다.
+List<SettlementItem> carryOverAssignments(
+  List<SettlementItem> current,
+  List<SettlementItem> previous,
+) {
+  final unused = List.of(previous);
+  SettlementItem? takeMatch(SettlementItem item) {
+    var index = unused.indexWhere((old) => old.id == item.id);
+    if (index < 0) {
+      index = unused.indexWhere(
+        (old) =>
+            old.name.trim() == item.name.trim() &&
+            old.price == item.price &&
+            old.quantity == item.quantity &&
+            old.category == item.category,
+      );
+    }
+    return index < 0 ? null : unused.removeAt(index);
+  }
+
+  return [
+    for (final item in current)
+      () {
+        final match = takeMatch(item);
+        if (match == null || match.assignments.isEmpty) return item;
+        return item.copyWith(assignments: match.assignments);
+      }(),
+  ];
 }
 
 /// 참여자가 모임방에 적은 개인 주문 메뉴명을 영수증 항목과 맞춰, 배정되지

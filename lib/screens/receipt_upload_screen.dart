@@ -86,81 +86,157 @@ class _ReceiptUploadScreenState extends State<ReceiptUploadScreen> {
   }
 
   /// 작성 중이던 단계로 바로 돌아간다. 참여자 입력까지 갔으면 그 화면을,
-  /// 아니면 영수증 확인(직접 입력) 화면을 저장된 값으로 연다.
+  /// 아니면 영수증 확인(직접 입력) 화면을 저장된 값으로 연다. 어느 쪽이든
+  /// 참여자 입력에서 뒤로 가면 영수증 단계가 작성하던 값으로 다시 열린다.
   Future<void> _resume() async {
+    final receiptDraft = _receiptDraft;
     final participantDraft = _participantDraft;
+    _latestReceiptDraft = receiptDraft;
+    final manual = receiptDraft?.isManual ?? false;
     if (participantDraft != null && participantDraft.participants.isNotEmpty) {
-      await _openParticipantInput(
+      await _runSettlementSteps(
         participantDraft.workingSet,
+        manual: manual,
         restored: participantDraft,
+        alreadyArchived: true,
       );
       return;
     }
-    final receiptDraft = _receiptDraft;
     if (receiptDraft == null) return;
-    final store = widget.draftStore;
-    final workingSet = await Navigator.of(context).push<ReceiptWorkingSet>(
-      MaterialPageRoute(
-        builder: (context) => receiptDraft.isManual
-            ? ReceiptManualEntryScreen(
-                draft: receiptDraft,
-                onDraftChanged: store?.saveReceipt,
-              )
-            : ReceiptEditScreen(
-                analysis: const ReceiptAnalysis(items: []),
-                draft: receiptDraft,
-                onDraftChanged: store?.saveReceipt,
-              ),
-      ),
-    );
+    final workingSet = await _openReceiptStep(manual: manual, draft: receiptDraft);
     if (workingSet == null || !mounted) {
       await _loadDrafts();
       return;
     }
-    await _archive(workingSet);
-    await _openParticipantInput(workingSet);
+    await _runSettlementSteps(workingSet, manual: manual);
   }
 
-  /// 확정한 영수증을 보관함에 저장한다(사진이 있으면 함께).
-  Future<void> _archive(
+  /// 영수증 단계(STEP 1) 화면이 마지막으로 알려 준 작성 값.
+  ReceiptDraft? _latestReceiptDraft;
+
+  void _onReceiptDraftChanged(ReceiptDraft draft) {
+    _latestReceiptDraft = draft;
+    widget.draftStore?.saveReceipt(draft);
+  }
+
+  /// 영수증 단계(STEP 1)를 연다. [draft]가 있으면 그 값으로 채운다.
+  /// 확정하면 그 영수증, 뒤로 가면 null.
+  Future<ReceiptWorkingSet?> _openReceiptStep({
+    required bool manual,
+    ReceiptAnalysis? analysis,
+    ReceiptDraft? draft,
+  }) {
+    return Navigator.of(context).push<ReceiptWorkingSet>(
+      MaterialPageRoute(
+        builder: (context) => manual
+            ? ReceiptManualEntryScreen(
+                draft: draft,
+                onDraftChanged: _onReceiptDraftChanged,
+              )
+            : ReceiptEditScreen(
+                analysis: analysis ?? const ReceiptAnalysis(items: []),
+                draft: draft,
+                onDraftChanged: _onReceiptDraftChanged,
+              ),
+      ),
+    );
+  }
+
+  /// 확정한 영수증으로 참여자 입력(STEP 2)을 연다. STEP 2에서 뒤로 오면
+  /// 영수증 단계(STEP 1)를 작성하던 값 그대로 다시 열고, 다시 확정하면
+  /// 참여자 입력도 하던 값 그대로 다시 연다. 정산을 완료해 이 화면까지
+  /// 닫히면 끝난다.
+  Future<void> _runSettlementSteps(
+    ReceiptWorkingSet workingSet, {
+    required bool manual,
+    ReceiptAnalysis? analysis,
+    ParticipantInputDraft? restored,
+    Uint8List? imageBytes,
+    String? mimeType,
+    bool alreadyArchived = false,
+  }) async {
+    final recorder = _RecordingDraftStore(widget.draftStore);
+    var current = workingSet;
+    var participantDraft = restored;
+    String? archivedId;
+    var archived = alreadyArchived;
+
+    while (mounted) {
+      if (!archived) {
+        // 영수증을 고쳐서 다시 확정했으면 보관함의 이전 저장본을 바꾼다.
+        final previousId = archivedId;
+        if (previousId != null) {
+          try {
+            await widget.storage.delete(previousId);
+          } catch (_) {
+            // 이전 저장본을 못 지워도 정산은 계속한다.
+          }
+        }
+        archivedId = await _archive(
+          current,
+          imageBytes: imageBytes,
+          mimeType: mimeType,
+        );
+        archived = true;
+      }
+      if (!mounted) return;
+
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => ParticipantInputScreen.forMeeting(
+            workingSet: current,
+            meeting: widget.meeting,
+            draftStore: recorder,
+            restoredDraft: participantDraft,
+          ),
+        ),
+      );
+      // 정산 완료로 이 화면까지 닫혔으면 끝.
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+
+      // 참여자 입력에서 뒤로 왔다. 영수증 단계를 작성하던 값으로 다시 연다.
+      final receiptDraft = _latestReceiptDraft;
+      if (receiptDraft == null) {
+        await _loadDrafts();
+        return;
+      }
+      participantDraft = recorder.latestParticipantInput ?? participantDraft;
+      final edited = await _openReceiptStep(
+        manual: manual,
+        analysis: analysis,
+        draft: receiptDraft,
+      );
+      if (edited == null || !mounted) {
+        await _loadDrafts();
+        return;
+      }
+      current = edited;
+      archived = false;
+    }
+  }
+
+  /// 확정한 영수증을 보관함에 저장한다(사진이 있으면 함께). 저장한 id를
+  /// 돌려주고, 실패하면 null.
+  Future<String?> _archive(
     ReceiptWorkingSet workingSet, {
     Uint8List? imageBytes,
     String? mimeType,
   }) async {
     try {
-      await widget.storage.save(
+      return await widget.storage.save(
         imageBytes: imageBytes,
         mimeType: mimeType,
         analysis: toArchivedReceiptAnalysis(workingSet),
       );
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted) return null;
       setState(() {
         _errorMessage = error is ReceiptStorageException
             ? error.message
             : '영수증을 저장하지 못했습니다.';
       });
+      return null;
     }
-  }
-
-  /// 영수증이 확정되면 영수증 단계 임시 저장값은 지우고 참여자 입력으로 간다.
-  Future<void> _openParticipantInput(
-    ReceiptWorkingSet workingSet, {
-    ParticipantInputDraft? restored,
-  }) async {
-    widget.draftStore?.saveReceipt(null);
-    if (!mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (context) => ParticipantInputScreen.forMeeting(
-          workingSet: workingSet,
-          meeting: widget.meeting,
-          draftStore: widget.draftStore,
-          restoredDraft: restored,
-        ),
-      ),
-    );
-    await _loadDrafts();
   }
 
   Future<void> _pickAndAnalyze(ImageSource source) async {
@@ -184,23 +260,24 @@ class _ReceiptUploadScreenState extends State<ReceiptUploadScreen> {
         mimeType: mimeType,
       );
       if (!mounted) return;
-      final workingSet = await Navigator.of(context).push<ReceiptWorkingSet>(
-        MaterialPageRoute(
-          builder: (context) => ReceiptEditScreen(
-            analysis: analysis,
-            onDraftChanged: widget.draftStore?.saveReceipt,
-          ),
-        ),
+      _latestReceiptDraft = null;
+      final workingSet = await _openReceiptStep(
+        manual: false,
+        analysis: analysis,
       );
 
-      if (workingSet == null) {
+      if (workingSet == null || !mounted) {
         await _loadDrafts();
         return;
       }
 
-      await _archive(workingSet, imageBytes: bytes, mimeType: mimeType);
-      if (!mounted) return;
-      await _openParticipantInput(workingSet);
+      await _runSettlementSteps(
+        workingSet,
+        manual: false,
+        analysis: analysis,
+        imageBytes: bytes,
+        mimeType: mimeType,
+      );
     } catch (error) {
       if (!mounted) return;
       setState(() => _errorMessage = describeAnalysisFailure(error));
@@ -235,13 +312,8 @@ class _ReceiptUploadScreenState extends State<ReceiptUploadScreen> {
   }
 
   Future<void> _manualEntry() async {
-    final workingSet = await Navigator.of(context).push<ReceiptWorkingSet>(
-      MaterialPageRoute(
-        builder: (context) => ReceiptManualEntryScreen(
-          onDraftChanged: widget.draftStore?.saveReceipt,
-        ),
-      ),
-    );
+    _latestReceiptDraft = null;
+    final workingSet = await _openReceiptStep(manual: true);
 
     if (workingSet == null || !mounted) {
       await _loadDrafts();
@@ -249,9 +321,7 @@ class _ReceiptUploadScreenState extends State<ReceiptUploadScreen> {
     }
 
     // 사진이 없는 직접 입력 영수증도 보관함에 저장한다(사진/MIME 타입 없이).
-    await _archive(workingSet);
-    if (!mounted) return;
-    await _openParticipantInput(workingSet);
+    await _runSettlementSteps(workingSet, manual: true);
   }
 
   void _openReceiptList() {
@@ -597,5 +667,35 @@ class _ResumeCard extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// 참여자 입력 화면의 임시 저장값을 [inner]에 그대로 넘기면서, 마지막 값을
+/// 메모리에도 들고 있는다. 영수증 단계로 돌아갔다가 다시 참여자 입력으로 올
+/// 때, 저장이 아직 끝나지 않았거나 저장소가 없어도 하던 값을 이어 쓰기 위함.
+class _RecordingDraftStore implements SettlementDraftStore {
+  _RecordingDraftStore(this.inner);
+
+  final SettlementDraftStore? inner;
+  ParticipantInputDraft? latestParticipantInput;
+
+  @override
+  Future<({ReceiptDraft? receipt, ParticipantInputDraft? participantInput})>
+  load() async =>
+      await inner?.load() ?? (receipt: null, participantInput: null);
+
+  @override
+  void saveReceipt(ReceiptDraft? draft) => inner?.saveReceipt(draft);
+
+  @override
+  void saveParticipantInput(ParticipantInputDraft? draft) {
+    latestParticipantInput = draft;
+    inner?.saveParticipantInput(draft);
+  }
+
+  @override
+  Future<void> clear() async {
+    latestParticipantInput = null;
+    await inner?.clear();
   }
 }
