@@ -212,7 +212,7 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
   }
 
   /// 총무: 정산을 취소하고 '술자리 진행 중'으로 되돌린다. 참여자 입력이 다시
-  /// 열린다. 정산 결과·송금 표시는 지운다(참여자 정보가 바뀔 수 있으므로).
+  /// 열린다. 정산 결과는 지우고, 이미 보낸 사람의 송금 완료 표시는 남긴다.
   Future<void> _cancelSettlement() async {
     final ok = await showDialog<bool>(
       context: context,
@@ -220,8 +220,9 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
         title: const Text('정산을 취소할까요?'),
         content: const Text(
           '모임이 다시 \'술자리 진행 중\'으로 돌아가고, 참여자들이 자기 정보를 '
-          '다시 고칠 수 있게 됩니다. 지금까지 계산한 정산 결과와 송금 완료 표시는 '
-          '지워집니다. 입력해 둔 영수증 항목은 남아 있습니다.',
+          '다시 고칠 수 있게 됩니다. 지금까지 계산한 정산 결과는 지워지고, '
+          '입력해 둔 영수증 항목과 송금 완료 표시는 남아 있습니다. 다시 정산해서 '
+          '금액이 바뀌면 송금 화면에 차액이 표시됩니다.',
         ),
         actions: [
           TextButton(

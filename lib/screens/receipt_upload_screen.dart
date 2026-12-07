@@ -12,6 +12,11 @@ import 'receipt_edit_screen.dart';
 import 'receipt_list_screen.dart';
 import 'receipt_manual_entry_screen.dart';
 
+/// 영수증 화면 하단의 Gemini 전송 안내. 단어 중간에서 줄이 끊기지 않도록
+/// 줄바꿈 위치를 직접 정한다.
+const geminiNoticeText =
+    '영수증 텍스트 인식을 위해 이미지 데이터가\nGoogle Gemini API로 전송됩니다.';
+
 /// 영수증 이미지를 선택해 Gemini로 분석을 요청하는 시작 화면.
 class ReceiptUploadScreen extends StatefulWidget {
   const ReceiptUploadScreen({
@@ -347,10 +352,13 @@ class _ReceiptUploadScreenState extends State<ReceiptUploadScreen> {
           _ErrorCard(message: _errorMessage!),
         ],
         const SizedBox(height: 16),
-        Text(
-          '영수증 텍스트 인식을 위해 이미지 데이터가 Google Gemini API로 전송됩니다.',
-          style: AppTextStyles.caption,
-          textAlign: TextAlign.center,
+        SizedBox(
+          width: double.infinity,
+          child: Text(
+            geminiNoticeText,
+            style: AppTextStyles.caption,
+            textAlign: TextAlign.center,
+          ),
         ),
       ],
     );

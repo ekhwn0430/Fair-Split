@@ -328,6 +328,9 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
   Future<void> _pickStartTime() async {
     final picked = await showTimePicker(
       context: context,
+      helpText: '시간 선택',
+      cancelText: '취소',
+      confirmText: '확인',
       initialTime: _startTime ?? TimeOfDay.now(),
     );
     if (picked != null) setState(() => _startTime = picked);
@@ -336,6 +339,9 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
   Future<void> _pickLeaveTime(_EditableParticipant participant) async {
     final picked = await showTimePicker(
       context: context,
+      helpText: '시간 선택',
+      cancelText: '취소',
+      confirmText: '확인',
       initialTime: participant.leaveTime.value ?? TimeOfDay.now(),
     );
     if (picked != null) {
@@ -346,6 +352,9 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
   Future<void> _pickJoinTime(_EditableParticipant participant) async {
     final picked = await showTimePicker(
       context: context,
+      helpText: '시간 선택',
+      cancelText: '취소',
+      confirmText: '확인',
       initialTime: participant.joinTime.value ?? TimeOfDay.now(),
     );
     if (picked != null) {

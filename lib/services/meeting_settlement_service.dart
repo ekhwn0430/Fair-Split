@@ -27,8 +27,8 @@ BankAccount? parseStoredAccount(Object? stored) {
 /// 모임 정산 결과를 meetings/{meetingId}.settlement에 저장한다.
 ///
 /// 참여자 폰의 송금 화면은 이 값을 읽어 "누구에게 얼마를 보낼지"를 보여준다.
-/// 금액 구성이 이전 정산과 달라졌으면 이전 송금 완료 표시는 의미가 없으므로
-/// 모두 초기화한다.
+/// 다시 정산해서 금액이 바뀌어도 송금 완료 표시는 지우지 않는다. 송금할 때
+/// 보낸 금액(paidAmount)을 따로 저장해 두므로, 송금 화면이 차액을 보여준다.
 Future<void> saveMeetingSettlement({
   required String meetingId,
   required SettlementResult result,
@@ -49,14 +49,6 @@ Future<void> saveMeetingSettlement({
     for (final b in result.breakdowns) b.participantId: b.participantName,
   };
 
-  final snapshot = await ref.get();
-  final data = snapshot.data() ?? const <String, dynamic>{};
-  final previous = (data['settlement'] as Map<String, dynamic>?)?['amounts'];
-  final changed = !mapEquals(
-    previous is Map ? Map<String, Object?>.from(previous) : null,
-    Map<String, Object?>.from(amounts),
-  );
-
   final update = <String, Object?>{
     'settlement': {
       'total': result.payableTotal,
@@ -73,14 +65,32 @@ Future<void> saveMeetingSettlement({
       'createdAt': FieldValue.serverTimestamp(),
     },
   };
-  if (changed) {
-    final members = data['members'] as Map<String, dynamic>? ?? const {};
-    for (final id in members.keys) {
-      update['members.$id.isPaid'] = false;
-      update['members.$id.paidAt'] = FieldValue.delete();
-    }
-  }
   await ref.update(update);
+}
+
+/// 송금 완료 표시를 저장한다. [paidAmount]는 송금 완료를 누를 때의 정산
+/// 금액이다. 나중에 정산이 바뀌면 이 값과 비교해 차액을 안내한다.
+Map<String, Object?> paymentStatusUpdate(
+  String memberId, {
+  required bool paid,
+  int? paidAmount,
+}) => {
+  'members.$memberId.isPaid': paid,
+  'members.$memberId.paidAt':
+      paid ? FieldValue.serverTimestamp() : FieldValue.delete(),
+  'members.$memberId.paidAmount':
+      paid && paidAmount != null ? paidAmount : FieldValue.delete(),
+};
+
+/// 송금 완료한 사람이 정산 변경 후 더 보내야 하는 금액(양수) 또는 돌려받을
+/// 금액(음수). 송금 완료 전이거나 예전 데이터라 보낸 금액이 없으면 0.
+int paymentDifference({
+  required bool isPaid,
+  required int currentAmount,
+  int? paidAmount,
+}) {
+  if (!isPaid || paidAmount == null) return 0;
+  return currentAmount - paidAmount;
 }
 
 /// 총무가 정산 완료를 눌렀을 때: 모임을 '정산 완료'로 바꾸고, 정산 중에만
@@ -98,26 +108,21 @@ Future<void> completeMeetingSettlement(
 }
 
 /// 총무가 정산을 취소했을 때: 모임을 '술자리 진행 중'으로 되돌리고, 계산해 둔
-/// 정산 결과와 송금 완료 표시를 지운다. 참여자 정보가 다시 바뀔 수 있으므로
-/// 참여자 입력 화면의 임시 저장값도 지운다(영수증 항목 임시 저장은 남긴다).
+/// 정산 결과를 지운다. 참여자 정보가 다시 바뀔 수 있으므로 참여자 입력 화면의
+/// 임시 저장값도 지운다(영수증 항목 임시 저장은 남긴다).
+///
+/// 송금 완료 표시는 지우지 않는다. 이미 돈을 보낸 사람이 있을 수 있어서,
+/// 표시를 지우면 누가 보냈는지 알 수 없게 된다.
 Future<void> cancelMeetingSettlement(
   String meetingId, {
   FirebaseFirestore? firestore,
 }) async {
   final db = firestore ?? FirebaseFirestore.instance;
-  final ref = db.collection('meetings').doc(meetingId);
-  final snapshot = await ref.get();
-  final members =
-      snapshot.data()?['members'] as Map<String, dynamic>? ?? const {};
-  await ref.update({
+  await db.collection('meetings').doc(meetingId).update({
     'status': 'started',
     'settlingAt': FieldValue.delete(),
     'settlement': FieldValue.delete(),
     'draft.participantInput': FieldValue.delete(),
-    for (final id in members.keys) ...{
-      'members.$id.isPaid': false,
-      'members.$id.paidAt': FieldValue.delete(),
-    },
   });
 }
 
@@ -129,8 +134,17 @@ class FirestorePaymentStatusStore extends ChangeNotifier
   FirestorePaymentStatusStore(this.meetingId, {FirebaseFirestore? firestore})
     : _db = firestore ?? FirebaseFirestore.instance {
     _subscription = _ref.snapshots().listen((snapshot) {
-      final members =
-          snapshot.data()?['members'] as Map<String, dynamic>? ?? const {};
+      final data = snapshot.data();
+      final amounts =
+          (data?['settlement'] as Map<String, dynamic>?)?['amounts'] as Map?;
+      _amounts
+        ..clear()
+        ..addAll({
+          if (amounts != null)
+            for (final entry in amounts.entries)
+              entry.key.toString(): (entry.value as num?)?.toInt() ?? 0,
+        });
+      final members = data?['members'] as Map<String, dynamic>? ?? const {};
       _paid
         ..clear()
         ..addAll({
@@ -145,6 +159,7 @@ class FirestorePaymentStatusStore extends ChangeNotifier
   final String meetingId;
   final FirebaseFirestore _db;
   final Set<String> _paid = {};
+  final Map<String, int> _amounts = {};
   late final StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>
   _subscription;
 
@@ -161,11 +176,13 @@ class FirestorePaymentStatusStore extends ChangeNotifier
     // 값으로 되돌린다.
     completed ? _paid.add(participantId) : _paid.remove(participantId);
     notifyListeners();
-    _ref.update({
-      'members.$participantId.isPaid': completed,
-      'members.$participantId.paidAt':
-          completed ? FieldValue.serverTimestamp() : FieldValue.delete(),
-    });
+    _ref.update(
+      paymentStatusUpdate(
+        participantId,
+        paid: completed,
+        paidAmount: _amounts[participantId],
+      ),
+    );
   }
 
   @override

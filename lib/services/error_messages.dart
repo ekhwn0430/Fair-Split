@@ -1,5 +1,4 @@
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_core/firebase_core.dart';
 
 /// Firebase 등에서 받은 오류를 사용자에게 보여줄 한글 문장으로 바꾼다.
 ///

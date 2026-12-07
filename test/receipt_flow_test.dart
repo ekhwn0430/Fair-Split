@@ -109,7 +109,7 @@ void main() {
 
     // 1. 개인정보 안내 문구가 보인다.
     expect(
-      find.text('영수증 텍스트 인식을 위해 이미지 데이터가 Google Gemini API로 전송됩니다.'),
+      find.text(geminiNoticeText),
       findsOneWidget,
     );
 

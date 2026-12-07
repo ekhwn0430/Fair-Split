@@ -73,7 +73,9 @@ class _CreateMeetingScreenState extends State<CreateMeetingScreen> {
             'name': profile['name'],
             'joinedAt': FieldValue.serverTimestamp(),
             'arrivedAt': FieldValue.serverTimestamp(),
-            'drinkAlcohol': false,
+            // 총무는 모임방에 체크 칸이 없으므로 대부분의 경우에 맞는 값으로
+            // 시작한다. 참여자 입력 화면(STEP 2)에서 바꿀 수 있다.
+            'drinkAlcohol': true,
             'eatFood': true,
           }
         },
@@ -191,12 +193,10 @@ class _CreateMeetingScreenState extends State<CreateMeetingScreen> {
                   Expanded(
                     child: ElevatedButton.icon(
                       // 휴대폰의 공유 창을 띄워 카카오톡·문자 등 원하는 앱으로 보낸다.
+                      // 받은 사람이 메시지를 그대로 복사해 붙여넣을 수 있도록
+                      // 제목 없이 코드만 보낸다.
                       onPressed: () => SharePlus.instance.share(
-                        ShareParams(
-                          text: '[Fair-Split] $meetingName 참여 코드: $code\n'
-                              'Fair-Split 앱에서 \'모임 참여\'를 누르고 코드를 입력하세요.',
-                          subject: 'Fair-Split 모임 초대',
-                        ),
+                        ShareParams(text: code),
                       ),
                       icon: const Icon(Icons.share_rounded, size: 16),
                       label: const Text('공유'),

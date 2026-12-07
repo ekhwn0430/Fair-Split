@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fair_split/models/settlement_models.dart';
 import 'package:fair_split/services/auth_service.dart';
+import 'package:fair_split/services/meeting_settlement_service.dart';
 import 'package:fair_split/widgets/transfer_dialog.dart';
 
 /// 모임의 송금 현황. 정산 결과(meetings/{id}.settlement)에 저장된 사람별
@@ -29,12 +30,13 @@ class _PaymentScreenState extends State<PaymentScreen> {
   final _db = FirebaseFirestore.instance;
   final _authService = AuthService();
 
-  Future<void> _setPaid(String memberId, bool paid) async {
-    await _db.collection('meetings').doc(widget.meetingId).update({
-      'members.$memberId.isPaid': paid,
-      'members.$memberId.paidAt':
-          paid ? FieldValue.serverTimestamp() : FieldValue.delete(),
-    });
+  /// [amount]는 지금 정산 금액. 송금 완료로 표시할 때 보낸 금액으로 함께
+  /// 저장해 두고, 나중에 정산이 바뀌면 차액 안내에 쓴다.
+  Future<void> _setPaid(String memberId, bool paid, {int? amount}) async {
+    await _db
+        .collection('meetings')
+        .doc(widget.meetingId)
+        .update(paymentStatusUpdate(memberId, paid: paid, paidAmount: amount));
   }
 
   String _won(int amount) => amount
@@ -91,8 +93,22 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 entry.key: entry.value,
           };
 
-          final paidCount = members.values
-              .where((m) => (m as Map<String, dynamic>)['isPaid'] == true)
+          int differenceOf(String id) {
+            final member = allMembers[id] as Map<String, dynamic>? ?? const {};
+            return paymentDifference(
+              isPaid: member['isPaid'] == true,
+              currentAmount: amountOf(id),
+              paidAmount: (member['paidAmount'] as num?)?.toInt(),
+            );
+          }
+
+          // 송금 완료 후 정산이 바뀌어 차액이 남은 사람은 아직 완료로 세지 않는다.
+          final paidCount = members.entries
+              .where(
+                (e) =>
+                    (e.value as Map<String, dynamic>)['isPaid'] == true &&
+                    differenceOf(e.key) == 0,
+              )
               .length;
           final totalCount = members.length;
 
@@ -154,9 +170,31 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 ...members.entries.map((entry) {
                   final memberId = entry.key;
                   final member = entry.value as Map<String, dynamic>;
-                  final isPaid = member['isPaid'] ?? false;
+                  final isPaid = member['isPaid'] == true;
                   final isMe = memberId == myId;
                   final isGuest = member['isGuest'] ?? false;
+                  final amount = amountOf(memberId);
+                  final difference = differenceOf(memberId);
+                  final paidAmount =
+                      (member['paidAmount'] as num?)?.toInt() ?? amount;
+
+                  final String statusText;
+                  final Color statusColor;
+                  if (!isPaid) {
+                    statusText = '송금 대기 중...';
+                    statusColor = Colors.grey;
+                  } else if (difference > 0) {
+                    statusText = '${_won(paidAmount)}원 송금 완료 · '
+                        '정산이 바뀌어 ${_won(difference)}원 더 보내야 해요';
+                    statusColor = const Color(0xFFE67E22);
+                  } else if (difference < 0) {
+                    statusText = '${_won(paidAmount)}원 송금 완료 · '
+                        '정산이 바뀌어 ${_won(-difference)}원 돌려받아야 해요';
+                    statusColor = const Color(0xFFE67E22);
+                  } else {
+                    statusText = '송금 완료 ✓';
+                    statusColor = const Color(0xFF1D9E75);
+                  }
 
                   return Container(
                     margin: const EdgeInsets.only(bottom: 8),
@@ -169,7 +207,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                     child: Row(
                       children: [
                         CircleAvatar(
-                          backgroundColor: isPaid
+                          backgroundColor: isPaid && difference == 0
                               ? const Color(0xFF1D9E75)
                               : Colors.grey.shade300,
                           radius: 20,
@@ -219,7 +257,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                '${_won(amountOf(memberId))}원',
+                                '${_won(amount)}원',
                                 style: const TextStyle(
                                   fontSize: 15,
                                   fontWeight: FontWeight.w700,
@@ -227,14 +265,40 @@ class _PaymentScreenState extends State<PaymentScreen> {
                                 ),
                               ),
                               Text(
-                                isPaid ? '송금 완료 ✓' : '송금 대기 중...',
+                                statusText,
                                 style: TextStyle(
                                   fontSize: 13,
-                                  color: isPaid
-                                      ? const Color(0xFF1D9E75)
-                                      : Colors.grey,
+                                  color: statusColor,
                                 ),
                               ),
+                              if (difference != 0 &&
+                                  (isMe || widget.isHost) &&
+                                  !settled)
+                                Wrap(
+                                  spacing: 4,
+                                  children: [
+                                    if (isMe && difference > 0)
+                                      TextButton(
+                                        onPressed: () => TransferDialog.show(
+                                          context,
+                                          payerName: payerName,
+                                          bankAccount: payerAccount.isComplete
+                                              ? payerAccount
+                                              : null,
+                                          amount: difference,
+                                        ),
+                                        child: const Text('차액 송금 정보'),
+                                      ),
+                                    TextButton(
+                                      onPressed: () => _setPaid(
+                                        memberId,
+                                        true,
+                                        amount: amount,
+                                      ),
+                                      child: const Text('차액 정리 완료'),
+                                    ),
+                                  ],
+                                ),
                             ],
                           ),
                         ),
@@ -245,13 +309,14 @@ class _PaymentScreenState extends State<PaymentScreen> {
                               payerName: payerName,
                               bankAccount:
                                   payerAccount.isComplete ? payerAccount : null,
-                              amount: amountOf(memberId),
+                              amount: amount,
                             ),
                             child: const Text('송금 정보'),
                           ),
                         if (isMe && !isPaid && !settled)
                           ElevatedButton(
-                            onPressed: () => _setPaid(memberId, true),
+                            onPressed: () =>
+                                _setPaid(memberId, true, amount: amount),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: const Color(0xFF1D9E75),
                               foregroundColor: Colors.white,
