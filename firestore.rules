@@ -34,15 +34,44 @@ service cloud.firestore {
     }
 
     // 아이디 찾기. 로그인 전에 문서 id(해시)로 한 건씩만 읽을 수 있고, 목록은 막는다.
+    //
+    // 질문: { questions: { uid: 질문 } }. 같은 이름의 여러 계정이 한 문서를
+    // 같이 쓰므로, 로그인한 사람은 questions 안의 본인 uid 항목만 넣거나
+    // 바꾸거나 지울 수 있다. 문서 삭제는 막는다.
     match /idRecoveryQuestions/{nameHash} {
       allow get: if true;
       allow list: if false;
-      allow write: if signedIn();
+      allow create: if signedIn()
+                    && request.resource.data.keys().hasOnly(['questions'])
+                    && request.resource.data.questions is map
+                    && request.resource.data.questions.keys().hasOnly([request.auth.uid]);
+      allow update: if signedIn()
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['questions'])
+                    && request.resource.data.questions is map
+                    && request.resource.data.questions
+                         .diff(resource.data.get('questions', {}))
+                         .affectedKeys().hasOnly([request.auth.uid]);
+      allow delete: if false;
     }
+
+    // 답: { maskedEmail, uid }. 만든 계정(uid)만 바꾸거나 지울 수 있다.
+    // uid가 없는 예전 문서는 아무도 바꾸거나 지울 수 없다(읽기만 가능).
     match /idRecovery/{answerHash} {
       allow get: if true;
       allow list: if false;
-      allow write: if signedIn();
+      allow create: if signedIn()
+                    && request.resource.data.keys().hasOnly(['maskedEmail', 'uid'])
+                    && request.resource.data.uid == request.auth.uid
+                    && request.resource.data.maskedEmail is string
+                    && request.resource.data.maskedEmail.size() <= 320;
+      allow update: if signedIn()
+                    && resource.data.get('uid', null) == request.auth.uid
+                    && request.resource.data.keys().hasOnly(['maskedEmail', 'uid'])
+                    && request.resource.data.uid == request.auth.uid
+                    && request.resource.data.maskedEmail is string
+                    && request.resource.data.maskedEmail.size() <= 320;
+      allow delete: if signedIn()
+                    && resource.data.get('uid', null) == request.auth.uid;
     }
   }
 }

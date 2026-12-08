@@ -12,9 +12,11 @@ import 'package:firebase_auth/firebase_auth.dart';
 ///
 /// - idRecoveryQuestions/{이름 해시}: { questions: { uid: 질문 } }
 ///   이름을 아는 사람에게 그 이름으로 가입한 계정들의 질문만 보여준다.
-/// - idRecovery/{이름·uid·답 해시}: { maskedEmail }
+/// - idRecovery/{이름·uid·답 해시}: { maskedEmail, uid }
 ///   이름·질문·답이 모두 맞아야 문서 id를 알 수 있다. 답은 원문으로
-///   저장하지 않고, 이메일도 가려서 저장한다.
+///   저장하지 않고, 이메일도 가려서 저장한다. uid는 보안 규칙이 만든
+///   계정만 고치거나 지울 수 있게 확인하는 데 쓴다. 12/8 이전에 저장된
+///   문서에는 uid가 없고, 규칙상 읽기만 된다.
 class AccountRecoveryService {
   AccountRecoveryService({FirebaseFirestore? firestore, FirebaseAuth? auth})
     : _db = firestore ?? FirebaseFirestore.instance,
@@ -43,11 +45,17 @@ class AccountRecoveryService {
 
     final nameHash = recoveryNameHash(name);
     final answerHash = recoveryAnswerHash(name: name, uid: uid, answer: answer);
+    final answerRef = _answers.doc(answerHash);
+
+    // 같은 답을 다시 저장하는데 그 문서가 uid 없는 예전 문서면 규칙상
+    // 고칠 수 없다. 내용(가린 이메일)은 그대로 맞으니 건드리지 않는다.
+    var writeAnswer = true;
+    if (oldAnswerHash == answerHash) {
+      final existing = (await answerRef.get()).data();
+      writeAnswer = existing == null || existing['uid'] == uid;
+    }
 
     final batch = _db.batch();
-    if (oldAnswerHash != null && oldAnswerHash != answerHash) {
-      batch.delete(_answers.doc(oldAnswerHash));
-    }
     if (oldNameHash != null && oldNameHash != nameHash) {
       batch.set(_questions.doc(oldNameHash), {
         'questions': {uid: FieldValue.delete()},
@@ -56,13 +64,25 @@ class AccountRecoveryService {
     batch.set(_questions.doc(nameHash), {
       'questions': {uid: question.trim()},
     }, SetOptions(merge: true));
-    batch.set(_answers.doc(answerHash), {'maskedEmail': maskEmail(email)});
+    if (writeAnswer) {
+      batch.set(answerRef, {'maskedEmail': maskEmail(email), 'uid': uid});
+    }
     batch.set(userRef, {
       'recoveryQuestion': question.trim(),
       'recoveryNameHash': nameHash,
       'recoveryAnswerHash': answerHash,
     }, SetOptions(merge: true));
     await batch.commit();
+
+    // 예전 답 문서는 따로 지운다. uid 없는 예전 문서는 규칙상 지울 수 없어
+    // 실패하는데, 새 답은 이미 저장됐으므로 저장 자체를 실패로 보지 않는다.
+    if (oldAnswerHash != null && oldAnswerHash != answerHash) {
+      try {
+        await _answers.doc(oldAnswerHash).delete();
+      } on FirebaseException {
+        // 무시: 남은 문서도 본인 이메일을 가린 값이라 새어 나갈 정보는 없다.
+      }
+    }
   }
 
   /// [name]으로 가입한 계정들의 질문. 없으면 빈 목록.
@@ -86,7 +106,12 @@ class AccountRecoveryService {
     final doc = await _answers
         .doc(recoveryAnswerHash(name: name, uid: uid, answer: answer))
         .get();
-    return doc.data()?['maskedEmail'] as String?;
+    final data = doc.data();
+    if (data == null) return null;
+    // 다른 계정이 만든 문서면 믿지 않는다. uid 없는 예전 문서는 그대로 쓴다.
+    final owner = data['uid'];
+    if (owner != null && owner != uid) return null;
+    return data['maskedEmail'] as String?;
   }
 
   /// 비밀번호 재설정 메일을 보낸다. 가입하지 않은 이메일이어도 오류를
