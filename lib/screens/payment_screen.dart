@@ -103,6 +103,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 entry.key: entry.value,
           };
 
+          // 결제자에게 보내야 하는 돈의 합(결제자 본인 몫은 빼고).
+          final transferTotal = members.keys.fold<int>(
+            0,
+            (total, id) => total + amountOf(id),
+          );
+
           int differenceOf(String id) {
             final member = allMembers[id] as Map<String, dynamic>? ?? const {};
             return paymentDifference(
@@ -148,7 +154,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '$payerName님에게 보내기 · 총 ${_won((settlement['total'] as num?)?.toInt() ?? 0)}원',
+                        '$payerName님에게 보낼 돈 · 총 ${_won(transferTotal)}원',
                         style: const TextStyle(color: Colors.white70, fontSize: 13),
                       ),
                       const SizedBox(height: 8),
@@ -237,7 +243,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                               Row(
                                 children: [
                                   Text(
-                                    member['name'],
+                                    memberDisplayName(member),
                                     style: const TextStyle(
                                       fontWeight: FontWeight.w600,
                                       fontSize: 15,

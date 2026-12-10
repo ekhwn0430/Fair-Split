@@ -34,6 +34,9 @@ class _MyPageScreenState extends State<MyPageScreen> {
   String? _questionError;
   String? _answerError;
 
+  /// 예금주를 직접 고쳤는지. 안 고쳤으면 회원가입처럼 이름을 따라간다.
+  bool _holderEdited = false;
+
   String get _avatarInitial {
     final name = (_profile?['name'] ?? '').toString().trim();
     return name.isEmpty ? '?' : name.substring(0, 1);
@@ -67,6 +70,9 @@ class _MyPageScreenState extends State<MyPageScreen> {
   @override
   void initState() {
     super.initState();
+    _nameController.addListener(() {
+      if (!_holderEdited) _accountHolderController.text = _nameController.text;
+    });
     _loadProfile();
   }
 
@@ -93,6 +99,9 @@ class _MyPageScreenState extends State<MyPageScreen> {
         if (_accountHolderController.text.trim().isEmpty) {
           _accountHolderController.text = _nameController.text;
         }
+        // 예금주가 이름과 같으면 이름을 고칠 때 같이 바뀐다.
+        _holderEdited = _accountHolderController.text.trim() !=
+            _nameController.text.trim();
       });
     } else {
       // 프로필 문서가 없으면 바로 입력할 수 있게 수정 모드로 연다.
@@ -336,6 +345,7 @@ class _MyPageScreenState extends State<MyPageScreen> {
             TextField(
               controller: _accountHolderController,
               enabled: _isEditing,
+              onChanged: (_) => _holderEdited = true,
               decoration: InputDecoration(
                 prefixIcon: const Icon(Icons.person_outline, size: 20),
                 hintText: '예금주 이름',

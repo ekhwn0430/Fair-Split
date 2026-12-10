@@ -43,6 +43,10 @@ class _ReceiptManualEntryScreenState extends State<ReceiptManualEntryScreen> {
         item.unitPriceText.text = row.unitPrice;
         item.quantityText.text = row.quantity;
         item.category.value = row.category;
+        // 이어서 작성하는 항목은 이미 건드린 칸으로 보고 오류를 바로 보여준다.
+        item
+          ..nameTouched = true
+          ..unitPriceTouched = true;
         _items.add(item..addListener(_onChanged));
       }
       return;
@@ -93,10 +97,9 @@ class _ReceiptManualEntryScreenState extends State<ReceiptManualEntryScreen> {
   }
 
   void _removeItem(_ManualItem item) {
-    setState(() {
-      _items.remove(item);
-      item.dispose();
-    });
+    setState(() => _items.remove(item));
+    // 입력칸이 화면에서 빠진 뒤에 정리한다(포커스 노드를 쓰는 중에 지우지 않게).
+    WidgetsBinding.instance.addPostFrameCallback((_) => item.dispose());
   }
 
   int get _itemsTotal =>
@@ -199,6 +202,18 @@ class _ManualItem {
   bool _categoryTouched = false;
   bool _autoSetting = false;
 
+  /// 구글 폼처럼 한 번 건드린 칸(입력했거나 들어갔다 나온 칸)에만 빨간
+  /// 오류를 보여준다. 화면을 열자마자 빈 칸에 오류가 뜨지 않게 한다.
+  final nameFocus = FocusNode();
+  final unitPriceFocus = FocusNode();
+  bool nameTouched = false;
+  bool unitPriceTouched = false;
+
+  String? get nameError =>
+      nameTouched && !isNameValid ? '메뉴명을 입력하세요' : null;
+  String? get unitPriceError =>
+      unitPriceTouched && !isUnitPriceValid ? '단가를 입력하세요' : null;
+
   final String id;
   final TextEditingController name;
   final TextEditingController unitPriceText;
@@ -216,6 +231,29 @@ class _ManualItem {
   bool get isValid => isNameValid && isUnitPriceValid && isQuantityValid;
 
   void addListener(VoidCallback listener) {
+    // 커서 이동(선택 영역 변경)에도 알림이 오므로 글자가 바뀐 경우만 본다.
+    var lastName = name.text;
+    var lastUnitPrice = unitPriceText.text;
+    name.addListener(() {
+      if (name.text != lastName) nameTouched = true;
+      lastName = name.text;
+    });
+    unitPriceText.addListener(() {
+      if (unitPriceText.text != lastUnitPrice) unitPriceTouched = true;
+      lastUnitPrice = unitPriceText.text;
+    });
+    nameFocus.addListener(() {
+      if (!nameFocus.hasFocus && !nameTouched) {
+        nameTouched = true;
+        listener();
+      }
+    });
+    unitPriceFocus.addListener(() {
+      if (!unitPriceFocus.hasFocus && !unitPriceTouched) {
+        unitPriceTouched = true;
+        listener();
+      }
+    });
     name.addListener(listener);
     unitPriceText.addListener(listener);
     quantityText.addListener(listener);
@@ -244,6 +282,8 @@ class _ManualItem {
   );
 
   void dispose() {
+    nameFocus.dispose();
+    unitPriceFocus.dispose();
     name.dispose();
     unitPriceText.dispose();
     quantityText.dispose();
@@ -272,10 +312,11 @@ class _ManualItemCard extends StatelessWidget {
                 Expanded(
                   child: TextField(
                     controller: item.name,
+                    focusNode: item.nameFocus,
                     textInputAction: TextInputAction.next,
                     decoration: InputDecoration(
                       labelText: '메뉴명',
-                      errorText: item.isNameValid ? null : '메뉴명을 입력하세요',
+                      errorText: item.nameError,
                     ),
                   ),
                 ),
@@ -296,13 +337,14 @@ class _ManualItemCard extends StatelessWidget {
                   flex: 3,
                   child: TextField(
                     controller: item.unitPriceText,
+                    focusNode: item.unitPriceFocus,
                     keyboardType: TextInputType.number,
                     textAlign: TextAlign.end,
                     inputFormatters: _amountInputFormatters,
                     decoration: InputDecoration(
                       labelText: '단가',
                       suffixText: '원',
-                      errorText: item.isUnitPriceValid ? null : '단가를 입력하세요',
+                      errorText: item.unitPriceError,
                     ),
                   ),
                 ),

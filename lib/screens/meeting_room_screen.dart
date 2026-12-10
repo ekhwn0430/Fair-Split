@@ -943,7 +943,7 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                               Row(
                                 children: [
                                   Text(
-                                    member['name'],
+                                    memberDisplayName(member),
                                     style: const TextStyle(
                                       fontWeight: FontWeight.w600,
                                       fontSize: 15,

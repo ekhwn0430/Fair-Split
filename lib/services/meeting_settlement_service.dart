@@ -18,6 +18,17 @@ bool isMeetingClosedToJoin(Object? status) =>
 /// 게스트로 참여할 때와 게스트가 로그아웃할 때 보여주는 안내.
 const guestLogoutWarning = '로그아웃 시 모든 정보가 삭제됩니다.';
 
+/// 게스트 배지를 따로 보여주는 화면에서 쓰는 이름. 저장된 이름 끝의
+/// ' (게스트)'를 떼어 배지와 겹치지 않게 한다.
+String memberDisplayName(Map<String, dynamic> member) {
+  final name = (member['name'] ?? '').toString();
+  const suffix = ' (게스트)';
+  if (member['isGuest'] == true && name.endsWith(suffix)) {
+    return name.substring(0, name.length - suffix.length);
+  }
+  return name;
+}
+
 const meetingClosedToJoinMessage =
     '이미 정산이 시작된 모임이라 새로 참여할 수 없어요. 총무에게 말해 주세요.';
 

@@ -45,6 +45,20 @@ class SettlementResultScreen extends StatefulWidget {
 }
 
 class _SettlementResultScreenState extends State<SettlementResultScreen> {
+  /// 참석 시간 가중치를 못 쓴 이유. 실제로 비어 있는 시각을 알려준다.
+  String _noTimeWeightReason() {
+    final calculator = widget.calculator;
+    if (calculator is! FairSettlementCalculator) return '시각 정보가 없어';
+    // 계산기는 시작 시각이 없으면 가장 이른 도착 시각을 시작으로 쓴다.
+    final hasStart = calculator.startedAt != null ||
+        widget.participants.any((p) => p.arrivedAt != null || p.joinTime != null);
+    final hasEnd = calculator.endedAt != null;
+    if (!hasStart && !hasEnd) return '술자리 시작·종료 시각이 없어';
+    if (!hasEnd) return '술자리 종료 시각(결제 시각)이 없어';
+    if (!hasStart) return '술자리 시작 시각이 없어';
+    return '시작 시각이 종료 시각보다 늦어';
+  }
+
   late final String _settlementId;
   late final PaymentStatusStore _store;
 
@@ -267,8 +281,9 @@ class _SettlementResultScreenState extends State<SettlementResultScreen> {
             _InfoBanner(
               message: result.isTimeWeighted
                   ? '음식·소주·맥주는 먹은 사람끼리 참석 시간에 비례해, '
+                      '음료는 마신 개수만큼, '
                       '고가 주류·개인 주문은 주문한 사람이 부담합니다.'
-                  : '결제 시각 또는 시작 시각이 없어 참석 시간 가중치 없이 '
+                  : '${_noTimeWeightReason()} 참석 시간 가중치 없이 '
                       '먹은 사람끼리 똑같이 나눴습니다.',
             ),
             if (_saveError != null) ...[
