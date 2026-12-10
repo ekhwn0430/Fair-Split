@@ -310,12 +310,16 @@ class Participant {
   /// [beverageCount] 비율로 나눈다.
   final bool drankBeverage;
 
-  /// 마신 음료수 개수. [drankBeverage]인데 0 이하면 1개로 본다.
+  /// 마신 음료수 개수. [drankBeverage]인데 0이면 개수를 안 적은 것이라
+  /// 정산 전에 적으라고 안내한다.
   final int beverageCount;
+
+  /// 음료수를 마셨다고 했는데 개수를 안 적었는지.
+  bool get isMissingBeverageCount => drankBeverage && beverageCount <= 0;
 
   /// '음료' 항목을 나눌 때 쓰는 가중치. 안 마셨으면 0.
   int get beverageWeight =>
-      drankBeverage ? (beverageCount > 0 ? beverageCount : 1) : 0;
+      drankBeverage && beverageCount > 0 ? beverageCount : 0;
 
   /// 영수증을 먼저 결제한 사람인지. 정산 결과 화면에서 송금 대상(받는
   /// 사람)을 정하는 기준으로만 쓰이고, 정산 계산기의

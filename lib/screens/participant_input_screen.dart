@@ -816,7 +816,7 @@ class _EditableParticipant {
       ateFood = ValueNotifier<bool>(true),
       drankAlcohol = ValueNotifier<bool>(false),
       drankBeverage = ValueNotifier<bool>(false),
-      beverageCount = ValueNotifier<int>(1),
+      beverageCount = ValueNotifier<int>(0),
       bankName = TextEditingController(),
       accountHolder = TextEditingController(),
       accountNumber = TextEditingController();
@@ -844,7 +844,7 @@ class _EditableParticipant {
       drankAlcohol = ValueNotifier<bool>(participant.drankAlcohol),
       drankBeverage = ValueNotifier<bool>(participant.drankBeverage),
       beverageCount = ValueNotifier<int>(
-        participant.beverageCount > 0 ? participant.beverageCount : 1,
+        participant.beverageCount > 0 ? participant.beverageCount : 0,
       ),
       bankName = TextEditingController(),
       accountHolder = TextEditingController(),
@@ -869,7 +869,7 @@ class _EditableParticipant {
   final ValueNotifier<bool> drankAlcohol;
   final ValueNotifier<bool> drankBeverage;
 
-  /// 마신 음료수 개수(1 이상). [drankBeverage]일 때만 쓴다.
+  /// 마신 음료수 개수. [drankBeverage]일 때만 쓰고, 0이면 개수를 안 적은 것.
   final ValueNotifier<int> beverageCount;
 
   /// 결제자로 선택됐을 때만 화면에 보여주는 임시 계좌 정보 입력칸
@@ -1153,18 +1153,20 @@ class _ParticipantCard extends StatelessWidget {
                     padding: const EdgeInsets.only(top: 6),
                     child: Row(
                       children: [
-                        const Text(
-                          '마신 음료수',
+                        Text(
+                          count > 0 ? '마신 음료수' : '마신 음료수 개수를 적어 주세요',
                           style: TextStyle(
                             fontSize: 13,
-                            color: AppColors.textSecondary,
+                            color: count > 0
+                                ? AppColors.textSecondary
+                                : Theme.of(context).colorScheme.error,
                           ),
                         ),
                         const Spacer(),
                         IconButton(
                           tooltip: '음료수 1개 빼기',
                           visualDensity: VisualDensity.compact,
-                          onPressed: count > 1
+                          onPressed: count > 0
                               ? () {
                                   participant.edited
                                       .add(ParticipantField.beverage);

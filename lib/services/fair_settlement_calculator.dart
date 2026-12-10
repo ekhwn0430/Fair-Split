@@ -75,7 +75,14 @@ class FairSettlementCalculator implements SettlementCalculator {
       problems.add('소주·맥주 항목이 있지만 음주한 참여자가 없습니다. '
           '음주 체크를 확인하거나 항목 분류를 바꿔 주세요.');
     }
-    if (has(ItemCategory.beverage) &&
+    final missingCount = [
+      for (final p in participants)
+        if (p.isMissingBeverageCount) p.name.isEmpty ? '(이름 없음)' : p.name,
+    ];
+    if (missingCount.isNotEmpty) {
+      problems.add('음료수 개수를 적지 않은 참여자가 있습니다: '
+          '${missingCount.join(', ')}. 마신 개수를 적어 주세요.');
+    } else if (has(ItemCategory.beverage) &&
         !participants.any((p) => p.beverageWeight > 0)) {
       problems.add('음료 항목이 있지만 음료수를 마신 참여자가 없습니다. '
           '음료 체크를 확인하거나 항목 분류를 바꿔 주세요.');

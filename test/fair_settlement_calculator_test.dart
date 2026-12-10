@@ -198,16 +198,16 @@ void main() {
       expect(result.isBalanced, isTrue);
     });
 
-    test('개수를 안 적었으면 1개로 본다', () {
-      final result = FairSettlementCalculator(roundingUnit: 1).calculate(
+    test('음료수를 마셨는데 개수를 안 적었으면 정산을 막는다', () {
+      final problems = FairSettlementCalculator.validate(
         items: [_item('사이다', 4000, 2, ItemCategory.beverage)],
         participants: const [
-          Participant(id: 'a', name: 'A', drankBeverage: true),
+          Participant(id: 'a', name: 'A', drankBeverage: true, beverageCount: 2),
           Participant(id: 'b', name: 'B', drankBeverage: true),
         ],
       );
-      expect(_of(result, 'a').beverageShare, 2000);
-      expect(_of(result, 'b').beverageShare, 2000);
+      expect(problems.single, contains('개수를 적지 않은 참여자'));
+      expect(problems.single, contains('B'));
     });
 
     test('음료 항목이 있는데 마신 사람이 없으면 정산을 막는다', () {

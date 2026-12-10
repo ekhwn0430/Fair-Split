@@ -45,7 +45,8 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
   bool _eatFood = true;
   bool _drinkAlcohol = false;
   bool _drinkSoftDrink = false;
-  int _softDrinkCount = 1;
+  /// 0이면 아직 개수를 안 적은 것. 적으라고 빨간 안내를 보여준다.
+  int _softDrinkCount = 0;
 
   // 개인 주문 목록 (이름, 금액)
   final List<Map<String, dynamic>> _personalOrders = [];
@@ -146,7 +147,7 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
     _drinkAlcohol = me['drinkAlcohol'] as bool? ?? false;
     _drinkSoftDrink = me['drinkSoftDrink'] as bool? ?? false;
     final count = (me['softDrinkCount'] as num?)?.toInt() ?? 0;
-    _softDrinkCount = count > 0 ? count : 1;
+    _softDrinkCount = count > 0 ? count : 0;
     _personalOrders
       ..clear()
       ..addAll([
@@ -717,7 +718,7 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                                     style: TextStyle(fontSize: 14)),
                                 const SizedBox(width: 16),
                                 IconButton(
-                                  onPressed: _softDrinkCount > 1
+                                  onPressed: _softDrinkCount > 0
                                       ? () {
                                           setState(() => _softDrinkCount--);
                                           _saveMyInfo();
@@ -744,6 +745,14 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                                   color: const Color(0xFF1D9E75),
                                 ),
                               ],
+                            ),
+                          ),
+                        if (_drinkSoftDrink && _softDrinkCount == 0)
+                          const Padding(
+                            padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
+                            child: Text(
+                              '마신 음료수 개수를 적어 주세요. 개수만큼 음료값을 나눠요.',
+                              style: TextStyle(color: Colors.red, fontSize: 13),
                             ),
                           ),
                       ],
@@ -990,7 +999,7 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
                                         color: Colors.grey),
                                   if (drinksSoft)
                                     _Tag(
-                                        label: '음료수 $softCount잔',
+                                        label: softCount == 0 ? '음료수 개수 미입력' : '음료수 $softCount잔',
                                         color: Colors.blue),
                                   if (personalOrders.isNotEmpty)
                                     _Tag(
