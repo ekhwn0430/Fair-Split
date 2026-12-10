@@ -86,8 +86,19 @@ class _ReceiptEditScreenState extends State<ReceiptEditScreen> {
   /// 있어도 건드리지 않는다(음식을 주류로 잘못 바꾸는 위험을 피하기 위함).
   /// 메뉴명만으로 확신할 수 없으면 Gemini의 분류를 그대로 쓰고, 사용자가
   /// 화면에서 직접 바꿀 수 있다.
+  ///
+  /// 콜라·사이다처럼 이름만 봐도 음료인 메뉴는 Gemini가 '음식'으로 줘도
+  /// '음료'로 바꾼다.
   ReceiptItemCategory _resolveCategory(ReceiptItem item) {
-    if (item.category == ReceiptItemCategory.food) return item.category;
+    if (item.category != ReceiptItemCategory.premiumAlcohol &&
+        item.category != ReceiptItemCategory.regularAlcohol &&
+        isBeverageName(item.name)) {
+      return ReceiptItemCategory.beverage;
+    }
+    if (item.category == ReceiptItemCategory.food ||
+        item.category == ReceiptItemCategory.beverage) {
+      return item.category;
+    }
     return classifyAlcoholByName(item.name) ?? item.category;
   }
 

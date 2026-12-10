@@ -10,7 +10,8 @@ import 'package:google_generative_ai/google_generative_ai.dart';
 enum ReceiptItemCategory {
   food('food', '음식'),
   regularAlcohol('regular_alcohol', '일반주류'),
-  premiumAlcohol('premium_alcohol', '고가주류');
+  premiumAlcohol('premium_alcohol', '고가주류'),
+  beverage('beverage', '음료');
 
   const ReceiptItemCategory(this.apiValue, this.label);
 
@@ -256,7 +257,11 @@ class GeminiReceiptService {
 
 분류 기준:
 food:
-음식, 안주, 탄산음료, 커피, 주스 등 무알코올 메뉴
+음식, 안주, 식사 메뉴
+
+beverage:
+콜라, 사이다, 제로콜라, 환타, 탄산음료, 주스, 에이드, 생수, 커피, 차 등
+알코올이 없는 음료
 
 regular_alcohol:
 소주, 병맥주, 막걸리, 청하 등 일반 주류
@@ -291,6 +296,7 @@ premium_alcohol:
                 'food',
                 'regular_alcohol',
                 'premium_alcohol',
+                'beverage',
               ],
             ),
           },

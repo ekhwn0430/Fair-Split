@@ -9,6 +9,7 @@ import 'package:fair_split/services/gemini_receipt_service.dart';
 import 'package:fair_split/services/meeting_settlement_service.dart';
 import 'package:fair_split/services/receipt_storage_service.dart';
 import 'package:fair_split/services/settlement_draft_store.dart';
+import 'package:fair_split/widgets/meeting_code_panel.dart';
 import 'payment_screen.dart';
 
 class MeetingRoomScreen extends StatefulWidget {
@@ -299,8 +300,9 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
         content: const Text(
           '모임이 다시 \'술자리 진행 중\'으로 돌아가고, 참여자들이 자기 정보를 '
           '다시 고칠 수 있게 됩니다. 지금까지 계산한 정산 결과는 지워지고, '
-          '입력해 둔 영수증 항목과 송금 완료 표시는 남아 있습니다. 다시 정산해서 '
-          '금액이 바뀌면 송금 화면에 차액이 표시됩니다.',
+          '입력해 둔 영수증 항목, 총무가 고친 참여자 정보, 송금 완료 표시는 '
+          '남아 있고, 나머지는 참여자들이 새로 고친 값으로 바뀝니다. 다시 '
+          '정산해서 금액이 바뀌면 송금 화면에 차액이 표시됩니다.',
         ),
         actions: [
           TextButton(
@@ -350,6 +352,7 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
           ateFood: member['eatFood'] as bool? ?? true,
           drankAlcohol: member['drinkAlcohol'] as bool? ?? false,
           drankBeverage: member['drinkSoftDrink'] as bool? ?? false,
+          beverageCount: (member['softDrinkCount'] as num?)?.toInt() ?? 0,
         ),
       );
       final orders = member['personalOrders'] as List<dynamic>? ?? const [];
@@ -402,30 +405,96 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
     }
   }
 
+  Future<void> _showMeetingCode() async {
+    try {
+      final doc = await _db.collection('meetings').doc(widget.meetingId).get();
+      final code = doc.data()?['code'] as String?;
+      if (!mounted) return;
+      if (code == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('참여 코드를 찾을 수 없어요.')),
+        );
+        return;
+      }
+      await showMeetingCodeDialog(context, code);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('참여 코드를 불러오지 못했습니다. ${friendlyErrorMessage(e)}')),
+      );
+    }
+  }
+
+  /// 게스트 로그아웃. 정산이 시작되기 전이면 모임 참여자 명단에서도 지운다.
+  /// 정산이 시작된 뒤에는 다른 사람의 정산 금액이 깨지지 않게 기록은 남기고
+  /// 이 기기에서만 나간다.
+  Future<void> _confirmGuestLogout() async {
+    final guestId = widget.guestId;
+    if (guestId == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('로그아웃할까요?'),
+        content: const Text(guestLogoutWarning),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('취소'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: const Text('로그아웃'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      final ref = _db.collection('meetings').doc(widget.meetingId);
+      final status = (await ref.get()).data()?['status'];
+      if (status == 'waiting' || status == 'started') {
+        await ref.update({
+          'memberIds': FieldValue.arrayRemove([guestId]),
+          'members.$guestId': FieldValue.delete(),
+        });
+      }
+    } catch (_) {
+      // 명단에서 못 지워도 이 기기에서는 나간다.
+    }
+    if (mounted) Navigator.of(context).pop();
+  }
+
   @override
   Widget build(BuildContext context) {
+    // 게스트가 뒤로 가기를 눌러도 로그아웃 확인 창을 거치게 한다.
+    return PopScope(
+      canPop: widget.guestId == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmGuestLogout();
+      },
+      child: _buildScaffold(context),
+    );
+  }
+
+  Widget _buildScaffold(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FA),
       appBar: AppBar(
         title: Text(widget.meetingName),
         backgroundColor: Colors.white,
         actions: [
+          // 생성 완료 창을 닫은 뒤에도 코드를 다시 보고 공유할 수 있게 한다.
+          TextButton.icon(
+            onPressed: _showMeetingCode,
+            icon: const Icon(Icons.key_rounded, size: 18),
+            label: const Text('참여 코드'),
+          ),
+          // 게스트는 계정이 없어서, 나가면 같은 게스트로 다시 들어올 수 없다.
           if (widget.guestId != null)
-            Container(
-              margin: const EdgeInsets.only(right: 16),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: const Color(0xFF3D7EFF).withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: const Text(
-                '게스트',
-                style: TextStyle(
-                  color: Color(0xFF3D7EFF),
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+            TextButton(
+              onPressed: _confirmGuestLogout,
+              child: const Text('로그아웃'),
             ),
         ],
       ),

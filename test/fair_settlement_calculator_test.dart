@@ -165,6 +165,60 @@ void main() {
     });
   });
 
+  group('음료', () {
+    test('음료는 마신 사람끼리 개수 비례로 나누고 시간과 무관하다', () {
+      final result = FairSettlementCalculator(
+        startedAt: DateTime(2026, 11, 7, 19),
+        endedAt: DateTime(2026, 11, 7, 22),
+        roundingUnit: 1,
+      ).calculate(
+        items: [_item('콜라', 8000, 4, ItemCategory.beverage)],
+        participants: [
+          const Participant(
+            id: 'a',
+            name: 'A',
+            drankBeverage: true,
+            beverageCount: 3,
+          ),
+          // 늦게 와도 음료는 개수만큼 낸다.
+          const Participant(
+            id: 'b',
+            name: 'B',
+            joinTime: TimeOfDay(hour: 21, minute: 0),
+            drankBeverage: true,
+            beverageCount: 1,
+          ),
+          const Participant(id: 'c', name: 'C'),
+        ],
+      );
+      expect(_of(result, 'a').beverageShare, 6000);
+      expect(_of(result, 'b').beverageShare, 2000);
+      expect(_of(result, 'c').beverageShare, 0);
+      expect(result.beverageTotal, 8000);
+      expect(result.isBalanced, isTrue);
+    });
+
+    test('개수를 안 적었으면 1개로 본다', () {
+      final result = FairSettlementCalculator(roundingUnit: 1).calculate(
+        items: [_item('사이다', 4000, 2, ItemCategory.beverage)],
+        participants: const [
+          Participant(id: 'a', name: 'A', drankBeverage: true),
+          Participant(id: 'b', name: 'B', drankBeverage: true),
+        ],
+      );
+      expect(_of(result, 'a').beverageShare, 2000);
+      expect(_of(result, 'b').beverageShare, 2000);
+    });
+
+    test('음료 항목이 있는데 마신 사람이 없으면 정산을 막는다', () {
+      final problems = FairSettlementCalculator.validate(
+        items: [_item('콜라', 2000, 1, ItemCategory.beverage)],
+        participants: const [Participant(id: 'a', name: 'A')],
+      );
+      expect(problems.single, contains('음료'));
+    });
+  });
+
   group('시간 처리', () {
     test('자정을 넘긴 술자리: 23:30 도착, 01:30 결제면 120분', () {
       final result = FairSettlementCalculator(
@@ -229,6 +283,8 @@ void main() {
             name: 'P$k',
             ateFood: rng.nextDouble() < 0.85,
             drankAlcohol: rng.nextDouble() < 0.6,
+            drankBeverage: rng.nextDouble() < 0.5,
+            beverageCount: rng.nextInt(4),
             joinTime: TimeOfDay(hour: 19 + rng.nextInt(3), minute: rng.nextInt(60)),
           ),
       ];
@@ -276,6 +332,7 @@ void main() {
         // 비음주자 술값 0원, 안 먹은 사람 음식값 0원
         if (!p.drankAlcohol) expect(b.regularAlcoholShare, 0);
         if (!p.ateFood) expect(b.foodShare, 0);
+        if (!p.drankBeverage) expect(b.beverageShare, 0);
         // 음수 없음, 당첨자 외에는 100원 단위
         expect(b.total, greaterThanOrEqualTo(0));
         if (p.id != result.remainderPayerId) expect(b.total % 100, 0);

@@ -21,6 +21,7 @@ enum ItemCategory {
   food,
   regularAlcohol,
   premiumAlcohol,
+  beverage,
   personalOrder;
 
   String get label {
@@ -31,6 +32,8 @@ enum ItemCategory {
         return '일반주류';
       case ItemCategory.premiumAlcohol:
         return '고가주류';
+      case ItemCategory.beverage:
+        return '음료';
       case ItemCategory.personalOrder:
         return '개인 주문';
     }
@@ -46,6 +49,8 @@ ItemCategory fromGeminiCategory(ReceiptItemCategory category) {
       return ItemCategory.regularAlcohol;
     case ReceiptItemCategory.premiumAlcohol:
       return ItemCategory.premiumAlcohol;
+    case ReceiptItemCategory.beverage:
+      return ItemCategory.beverage;
   }
 }
 
@@ -197,6 +202,8 @@ ReceiptItemCategory _toGeminiCategory(ItemCategory category) {
       return ReceiptItemCategory.regularAlcohol;
     case ItemCategory.premiumAlcohol:
       return ReceiptItemCategory.premiumAlcohol;
+    case ItemCategory.beverage:
+      return ReceiptItemCategory.beverage;
   }
 }
 
@@ -273,8 +280,11 @@ class Participant {
     this.ateFood = true,
     this.drankAlcohol = false,
     this.drankBeverage = false,
+    this.beverageCount = 0,
     this.isPayer = false,
     this.bankAccount,
+    this.editedFields = const {},
+    this.addedByHost = false,
   });
 
   final String id;
@@ -296,9 +306,16 @@ class Participant {
   final bool ateFood;
   final bool drankAlcohol;
 
-  /// 화면 표시용. 음료수는 '개인 주문'으로 지정해 개수만큼 배정하므로
-  /// 계산에는 쓰이지 않는다.
+  /// 음료수(콜라·사이다 등)를 마셨는지. '음료' 항목은 마신 사람끼리
+  /// [beverageCount] 비율로 나눈다.
   final bool drankBeverage;
+
+  /// 마신 음료수 개수. [drankBeverage]인데 0 이하면 1개로 본다.
+  final int beverageCount;
+
+  /// '음료' 항목을 나눌 때 쓰는 가중치. 안 마셨으면 0.
+  int get beverageWeight =>
+      drankBeverage ? (beverageCount > 0 ? beverageCount : 1) : 0;
 
   /// 영수증을 먼저 결제한 사람인지. 정산 결과 화면에서 송금 대상(받는
   /// 사람)을 정하는 기준으로만 쓰이고, 정산 계산기의
@@ -309,6 +326,24 @@ class Participant {
   /// 입력하지 않았으면 null일 수 있다(계좌 정보가 없어도 정산 자체는
   /// 가능해야 한다).
   final BankAccount? bankAccount;
+
+  /// 총무가 참여자 입력 화면에서 직접 고친 칸([ParticipantField]). 정산을
+  /// 취소하고 다시 할 때 이 칸은 총무 값을 유지하고, 나머지는 모임방의 최신
+  /// 기록으로 채운다.
+  final Set<String> editedFields;
+
+  /// 모임방 참여자가 아니라 총무가 참여자 입력 화면에서 추가한 사람인지.
+  final bool addedByHost;
+}
+
+/// [Participant.editedFields]에 쓰는 칸 이름.
+abstract final class ParticipantField {
+  static const name = 'name';
+  static const arrival = 'arrival';
+  static const leave = 'leave';
+  static const food = 'food';
+  static const alcohol = 'alcohol';
+  static const beverage = 'beverage';
 }
 
 /// 참여자 한 명의 정산 결과 상세.
@@ -320,6 +355,7 @@ class ParticipantBreakdown {
     required this.regularAlcoholShare,
     required this.premiumAlcoholShare,
     required this.personalOrderShare,
+    this.beverageShare = 0,
     this.discountShare = 0,
     this.roundingAdjustment = 0,
     this.attendedMinutes,
@@ -331,6 +367,9 @@ class ParticipantBreakdown {
   final int regularAlcoholShare;
   final int premiumAlcoholShare;
   final int personalOrderShare;
+
+  /// '음료' 항목 중 마신 개수만큼의 몫.
+  final int beverageShare;
 
   /// 영수증 총액과 항목 합계의 차이(할인이면 음수)를 부담 비율대로 나눈 몫.
   final int discountShare;
@@ -346,6 +385,7 @@ class ParticipantBreakdown {
       foodShare +
       regularAlcoholShare +
       premiumAlcoholShare +
+      beverageShare +
       personalOrderShare +
       discountShare;
 
@@ -360,6 +400,7 @@ class SettlementResult {
     required this.regularAlcoholTotal,
     required this.premiumAlcoholTotal,
     required this.personalOrderTotal,
+    this.beverageTotal = 0,
     required this.receiptTotalAmount,
     this.roundingUnit = 1,
     this.remainder = 0,
@@ -372,6 +413,7 @@ class SettlementResult {
   final int regularAlcoholTotal;
   final int premiumAlcoholTotal;
   final int personalOrderTotal;
+  final int beverageTotal;
 
   /// 영수증(혹은 직접 입력)에 적힌 총액. 없으면 비교 없이 항목 합계만 쓴다.
   final int? receiptTotalAmount;
@@ -389,7 +431,11 @@ class SettlementResult {
   final bool isTimeWeighted;
 
   int get itemsGrandTotal =>
-      foodTotal + regularAlcoholTotal + premiumAlcoholTotal + personalOrderTotal;
+      foodTotal +
+      regularAlcoholTotal +
+      premiumAlcoholTotal +
+      beverageTotal +
+      personalOrderTotal;
 
   /// 실제로 걷어야 하는 금액. 영수증 총액이 있으면 그것, 없으면 항목 합계.
   int get payableTotal {

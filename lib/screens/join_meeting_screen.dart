@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:fair_split/services/meeting_settlement_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fair_split/services/auth_service.dart';
 import 'meeting_room_screen.dart';
@@ -62,9 +63,23 @@ class _JoinMeetingScreenState extends State<JoinMeetingScreen> {
       final existingMembers =
           meetingDoc.data()['members'] as Map<String, dynamic>? ?? const {};
 
+      final alreadyMember = existingMembers.containsKey(user!.uid);
+
+      // 정산이 시작됐거나 끝난 모임에는 새로 들어올 수 없다. 들어오면 정산에
+      // 빠진 사람이 참여자 명단에 생긴다. 이미 참여한 사람은 그대로 들어간다.
+      if (!alreadyMember && isMeetingClosedToJoin(meetingDoc.data()['status'])) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text(meetingClosedToJoinMessage)),
+          );
+          setState(() => _isLoading = false);
+        }
+        return;
+      }
+
       // 이미 참여한 모임에 코드를 다시 입력한 경우, 기존 기록(도착 시각·
       // 체크 항목·송금 표시)을 지우지 않고 모임방으로만 들어간다.
-      if (!existingMembers.containsKey(user!.uid)) {
+      if (!alreadyMember) {
         await _db.collection('meetings').doc(meetingDoc.id).update({
           'memberIds': FieldValue.arrayUnion([user.uid]),
           'members.${user.uid}': {

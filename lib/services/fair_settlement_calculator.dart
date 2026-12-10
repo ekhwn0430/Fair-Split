@@ -20,9 +20,10 @@ class SettlementInputException implements Exception {
 ///
 /// 1. 음식: '음식 섭취'를 체크한 사람끼리 참석 시간에 비례해 나눈다.
 /// 2. 일반 주류(소주·병맥주): '음주'를 체크한 사람끼리 참석 시간에 비례해 나눈다.
-/// 3. 고가 주류·개인 주문: 배정된 사람이 배정 수량만큼 부담한다.
-/// 4. 영수증 총액과 항목 합계가 다르면(할인 등) 그 차이를 각자 부담 비율대로 나눈다.
-/// 5. 개인 부담액을 [roundingUnit] 단위로 내리고, 남은 금액은 룰렛 당첨자 1명이 낸다.
+/// 3. 음료(콜라·사이다 등): 음료수를 마신 사람끼리 마신 개수에 비례해 나눈다.
+/// 4. 고가 주류·개인 주문: 배정된 사람이 배정 수량만큼 부담한다.
+/// 5. 영수증 총액과 항목 합계가 다르면(할인 등) 그 차이를 각자 부담 비율대로 나눈다.
+/// 6. 개인 부담액을 [roundingUnit] 단위로 내리고, 남은 금액은 룰렛 당첨자 1명이 낸다.
 ///
 /// 모든 단계를 정수로 계산하므로 참여자 부담액의 합은 항상 결제 금액과 같다.
 class FairSettlementCalculator implements SettlementCalculator {
@@ -74,6 +75,11 @@ class FairSettlementCalculator implements SettlementCalculator {
       problems.add('소주·맥주 항목이 있지만 음주한 참여자가 없습니다. '
           '음주 체크를 확인하거나 항목 분류를 바꿔 주세요.');
     }
+    if (has(ItemCategory.beverage) &&
+        !participants.any((p) => p.beverageWeight > 0)) {
+      problems.add('음료 항목이 있지만 음료수를 마신 참여자가 없습니다. '
+          '음료 체크를 확인하거나 항목 분류를 바꿔 주세요.');
+    }
 
     final ids = participants.map((p) => p.id).toSet();
     for (final item in items) {
@@ -113,6 +119,7 @@ class FairSettlementCalculator implements SettlementCalculator {
     final foodTotal = sumOf(ItemCategory.food);
     final regularTotal = sumOf(ItemCategory.regularAlcohol);
     final premiumTotal = sumOf(ItemCategory.premiumAlcohol);
+    final beverageTotal = sumOf(ItemCategory.beverage);
     final personalTotal = sumOf(ItemCategory.personalOrder);
 
     // 1·2. 공용 항목: 체크한 사람끼리 시간 비례.
@@ -129,7 +136,21 @@ class FairSettlementCalculator implements SettlementCalculator {
       [for (final id in drinkers) weights[id]!],
     );
 
-    // 3. 배정 항목: 배정 수량만큼.
+    // 3. 음료: 마신 사람끼리 개수 비례(참석 시간과 무관).
+    final beverageDrinkers = [
+      for (final p in participants)
+        if (p.beverageWeight > 0) p.id,
+    ];
+    final beverage = splitWeighted(
+      beverageTotal,
+      beverageDrinkers,
+      [
+        for (final p in participants)
+          if (p.beverageWeight > 0) p.beverageWeight,
+      ],
+    );
+
+    // 4. 배정 항목: 배정 수량만큼.
     final premium = {for (final id in ids) id: 0};
     final personal = {for (final id in ids) id: 0};
     for (final item in items) {
@@ -154,12 +175,17 @@ class FairSettlementCalculator implements SettlementCalculator {
       for (final id in ids)
         id: (food[id] ?? 0) +
             (regular[id] ?? 0) +
+            (beverage[id] ?? 0) +
             premium[id]! +
             personal[id]!,
     };
 
-    // 4. 할인·추가금: 각자 항목 몫에 비례.
-    final itemsTotal = foodTotal + regularTotal + premiumTotal + personalTotal;
+    // 5. 할인·추가금: 각자 항목 몫에 비례.
+    final itemsTotal = foodTotal +
+        regularTotal +
+        premiumTotal +
+        beverageTotal +
+        personalTotal;
     final payable = receiptTotalAmount != null && receiptTotalAmount > 0
         ? receiptTotalAmount
         : itemsTotal;
@@ -174,7 +200,7 @@ class FairSettlementCalculator implements SettlementCalculator {
         id: difference < 0 ? -discountAbs[id]! : discountAbs[id]!,
     };
 
-    // 5. 단위 내림 + 룰렛.
+    // 6. 단위 내림 + 룰렛.
     final unit = roundingUnit < 1 ? 1 : roundingUnit;
     final beforeRounding = {
       for (final id in ids) id: itemShares[id]! + discount[id]!,
@@ -201,6 +227,7 @@ class FairSettlementCalculator implements SettlementCalculator {
             regularAlcoholShare: regular[p.id] ?? 0,
             premiumAlcoholShare: premium[p.id]!,
             personalOrderShare: personal[p.id]!,
+            beverageShare: beverage[p.id] ?? 0,
             discountShare: discount[p.id]!,
             roundingAdjustment: rounded[p.id]! - beforeRounding[p.id]!,
             attendedMinutes: minutes?[p.id],
@@ -210,6 +237,7 @@ class FairSettlementCalculator implements SettlementCalculator {
       regularAlcoholTotal: regularTotal,
       premiumAlcoholTotal: premiumTotal,
       personalOrderTotal: personalTotal,
+      beverageTotal: beverageTotal,
       receiptTotalAmount: receiptTotalAmount,
       roundingUnit: unit,
       remainder: remainder,

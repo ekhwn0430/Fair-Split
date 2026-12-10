@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:fair_split/services/meeting_settlement_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'meeting_room_screen.dart';
 import 'package:fair_split/services/error_messages.dart';
@@ -56,6 +57,17 @@ class _GuestJoinScreenState extends State<GuestJoinScreen> {
       }
 
       final meetingDoc = query.docs.first;
+
+      // 정산이 시작됐거나 끝난 모임에는 새로 들어올 수 없다.
+      if (isMeetingClosedToJoin(meetingDoc.data()['status'])) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text(meetingClosedToJoinMessage)),
+          );
+          setState(() => _isLoading = false);
+        }
+        return;
+      }
 
       await _db.collection('meetings').doc(meetingDoc.id).update({
         'memberIds': FieldValue.arrayUnion([guestId]),

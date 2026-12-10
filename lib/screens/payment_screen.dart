@@ -71,7 +71,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
           final myId = widget.myId ?? _authService.currentUser?.uid ?? '';
 
           final settlement = data['settlement'] as Map<String, dynamic>?;
-          // 총무가 정산 완료를 누른 뒤에는 결과를 보기만 한다.
+          // 총무가 정산 완료를 누른 뒤에도 늦게 송금한 사람을 위해 '송금
+          // 완료' 체크는 열어 둔다. 다만 이미 체크한 것을 되돌리는 '취소'는
+          // 막는다(이미 보낸 사람이 실수로 미송금으로 바꾸지 않게).
           final settled = data['status'] == 'settled';
           if (settlement == null) {
             return const Center(
@@ -279,9 +281,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                                   color: statusColor,
                                 ),
                               ),
-                              if (difference != 0 &&
-                                  (isMe || widget.isHost) &&
-                                  !settled)
+                              if (difference != 0 && (isMe || widget.isHost))
                                 Wrap(
                                   spacing: 4,
                                   children: [
@@ -321,7 +321,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
                             ),
                             child: const Text('송금 정보'),
                           ),
-                        if (isMe && !isPaid && !settled)
+                        // 본인은 언제든, 총무는 대신(게스트처럼 다시 들어올
+                        // 수 없는 사람 포함) 송금 완료를 체크할 수 있다.
+                        if (!isPaid && (isMe || widget.isHost))
                           ElevatedButton(
                             onPressed: () =>
                                 _setPaid(memberId, true, amount: amount),

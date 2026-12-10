@@ -10,6 +10,17 @@ import 'payment_status_store.dart';
 /// 붙이는 이름. 정산 완료 후 이 화면까지 한 번에 닫고 모임방으로 돌아간다.
 const settlementFlowRouteName = '/meeting-settlement';
 
+/// 정산이 시작됐거나(settling) 끝난(settled) 모임인지. 이런 모임에는 코드로
+/// 새로 참여할 수 없다. 참여하면 정산에 빠진 사람이 명단에 생긴다.
+bool isMeetingClosedToJoin(Object? status) =>
+    status == 'settling' || status == 'settled';
+
+/// 게스트로 참여할 때와 게스트가 로그아웃할 때 보여주는 안내.
+const guestLogoutWarning = '로그아웃 시 모든 정보가 삭제됩니다.';
+
+const meetingClosedToJoinMessage =
+    '이미 정산이 시작된 모임이라 새로 참여할 수 없어요. 총무에게 말해 주세요.';
+
 /// 회원가입 때 users/{uid}.accountNumber에 "은행|예금주|계좌번호" 형식으로
 /// 저장한 계좌를 [BankAccount]로 바꾼다. 형식이 맞지 않으면 null.
 BankAccount? parseStoredAccount(Object? stored) {
@@ -108,8 +119,9 @@ Future<void> completeMeetingSettlement(
 }
 
 /// 총무가 정산을 취소했을 때: 모임을 '술자리 진행 중'으로 되돌리고, 계산해 둔
-/// 정산 결과를 지운다. 참여자 정보가 다시 바뀔 수 있으므로 참여자 입력 화면의
-/// 임시 저장값도 지운다(영수증 항목 임시 저장은 남긴다).
+/// 정산 결과를 지운다. 영수증 항목과 참여자 입력 화면의 임시 저장값은 남긴다.
+/// 다시 정산할 때 총무가 고친 칸은 그대로 두고, 나머지는 모임방의 최신
+/// 기록으로 채운다(mergeRoomIntoDraft).
 ///
 /// 송금 완료 표시는 지우지 않는다. 이미 돈을 보낸 사람이 있을 수 있어서,
 /// 표시를 지우면 누가 보냈는지 알 수 없게 된다.
@@ -122,7 +134,6 @@ Future<void> cancelMeetingSettlement(
     'status': 'started',
     'settlingAt': FieldValue.delete(),
     'settlement': FieldValue.delete(),
-    'draft.participantInput': FieldValue.delete(),
   });
 }
 

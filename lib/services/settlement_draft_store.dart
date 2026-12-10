@@ -85,6 +85,7 @@ class ParticipantInputDraft {
     this.payerId,
     this.startTime,
     this.endTime,
+    this.removedParticipantIds = const {},
   });
 
   /// 항목(개인 주문 배정 포함)·영수증 총액·결제 시각.
@@ -98,6 +99,10 @@ class ParticipantInputDraft {
   /// 영수증에 결제 시각이 없을 때 총무가 고른 술자리 종료 시각.
   final TimeOfDay? endTime;
 
+  /// 총무가 참여자 입력 화면에서 지운 모임방 참여자 id. 정산을 다시 할 때도
+  /// 다시 넣지 않는다.
+  final Set<String> removedParticipantIds;
+
   Map<String, Object?> toJson() => {
     'items': [for (final item in workingSet.items) _itemToJson(item)],
     'totalAmount': workingSet.totalAmount,
@@ -106,6 +111,7 @@ class ParticipantInputDraft {
     'payerId': payerId,
     'startTime': _timeToJson(startTime),
     'endTime': _timeToJson(endTime),
+    'removedParticipantIds': removedParticipantIds.toList(),
   };
 
   static ParticipantInputDraft? fromJson(Object? json) {
@@ -130,6 +136,10 @@ class ParticipantInputDraft {
       payerId: json['payerId'] as String?,
       startTime: _timeFromJson(json['startTime']),
       endTime: _timeFromJson(json['endTime']),
+      removedParticipantIds: {
+        if (json['removedParticipantIds'] is List)
+          for (final id in json['removedParticipantIds'] as List) id.toString(),
+      },
     );
   }
 }
@@ -342,10 +352,13 @@ Map<String, Object?> _participantToJson(Participant p) => {
   'ateFood': p.ateFood,
   'drankAlcohol': p.drankAlcohol,
   'drankBeverage': p.drankBeverage,
+  'beverageCount': p.beverageCount,
   'isPayer': p.isPayer,
   'bankName': p.bankAccount?.bankName,
   'accountHolder': p.bankAccount?.accountHolder,
   'accountNumber': p.bankAccount?.accountNumber,
+  'editedFields': p.editedFields.toList(),
+  'addedByHost': p.addedByHost,
 };
 
 Participant _participantFromJson(Map<dynamic, dynamic> json) {
@@ -363,9 +376,15 @@ Participant _participantFromJson(Map<dynamic, dynamic> json) {
     ateFood: json['ateFood'] as bool? ?? true,
     drankAlcohol: json['drankAlcohol'] as bool? ?? false,
     drankBeverage: json['drankBeverage'] as bool? ?? false,
+    beverageCount: (json['beverageCount'] as num?)?.toInt() ?? 0,
     isPayer: json['isPayer'] as bool? ?? false,
     bankAccount: hasAccount
         ? BankAccount(bankName: bank, accountHolder: holder, accountNumber: number)
         : null,
+    editedFields: {
+      if (json['editedFields'] is List)
+        for (final field in json['editedFields'] as List) field.toString(),
+    },
+    addedByHost: json['addedByHost'] as bool? ?? false,
   );
 }

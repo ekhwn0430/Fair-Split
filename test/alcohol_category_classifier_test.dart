@@ -37,4 +37,18 @@ void main() {
       expect(classifyAlcoholByName('   '), isNull);
     });
   });
+
+  group('isBeverageName', () {
+    test('콜라·사이다 같은 기본 음료는 음료로 본다', () {
+      for (final name in ['콜라', '제로콜라', '코카콜라 500ml', '칠성사이다', '환타', '오렌지주스', '레몬에이드', '생수', '탄산음료']) {
+        expect(isBeverageName(name), isTrue, reason: name);
+      }
+    });
+
+    test('음식과 주류는 음료로 보지 않는다', () {
+      for (final name in ['삼겹살', '참이슬', '콜라 하이볼', '생맥주', '물냉면', '']) {
+        expect(isBeverageName(name), isFalse, reason: name);
+      }
+    });
+  });
 }

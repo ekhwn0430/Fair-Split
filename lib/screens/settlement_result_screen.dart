@@ -116,8 +116,9 @@ class _SettlementResultScreenState extends State<SettlementResultScreen> {
       builder: (context) => AlertDialog(
         title: const Text('정산을 완료할까요?'),
         content: Text(
-          '${unpaid > 0 ? '아직 송금 완료를 체크하지 않은 사람이 $unpaid명 있어요.\n' : ''}'
-          '완료하면 참여자 화면에도 정산 완료로 표시되고, 이 정산은 더 이상 '
+          '${unpaid > 0 ? '아직 송금 완료를 체크하지 않은 사람이 $unpaid명 있어요. '
+              '늦게 보낸 사람은 완료 후에도 송금 현황에서 체크할 수 있어요.\n' : ''}'
+          '완료하면 참여자 화면에도 정산 완료로 표시되고, 정산 금액은 더 이상 '
           '고칠 수 없어요.',
         ),
         actions: [
@@ -457,6 +458,8 @@ class _CategoryBreakdownCardState extends State<_CategoryBreakdownCard> {
                 _AmountRow(label: '음식비', amount: result.foodTotal),
                 _AmountRow(label: '일반 주류비', amount: result.regularAlcoholTotal),
                 _AmountRow(label: '고가 주류비', amount: result.premiumAlcoholTotal),
+                if (result.beverageTotal > 0)
+                  _AmountRow(label: '음료비', amount: result.beverageTotal),
                 _AmountRow(label: '개인 주문비', amount: result.personalOrderTotal),
                 if (result.discountTotal != 0)
                   _AmountRow(
@@ -570,6 +573,7 @@ class _ParticipantBreakdownCardState extends State<_ParticipantBreakdownCard> {
     return b.foodShare > 0 ||
         b.regularAlcoholShare > 0 ||
         b.premiumAlcoholShare > 0 ||
+        b.beverageShare > 0 ||
         b.personalOrderShare > 0 ||
         b.discountShare != 0 ||
         b.roundingAdjustment != 0;
@@ -654,6 +658,7 @@ class _ParticipantBreakdownCardState extends State<_ParticipantBreakdownCard> {
                 _BreakdownLine(label: '음식', amount: breakdown.foodShare),
                 _BreakdownLine(label: '일반주류', amount: breakdown.regularAlcoholShare),
                 _BreakdownLine(label: '고가주류', amount: breakdown.premiumAlcoholShare),
+                _BreakdownLine(label: '음료', amount: breakdown.beverageShare),
                 _BreakdownLine(label: '개인 주문', amount: breakdown.personalOrderShare),
                 _BreakdownLine(label: '할인·추가 금액', amount: breakdown.discountShare),
                 _BreakdownLine(

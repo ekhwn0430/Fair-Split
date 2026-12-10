@@ -6,6 +6,7 @@ import 'guest_join_screen.dart';
 import 'find_id_screen.dart';
 import 'package:fair_split/services/account_recovery_service.dart';
 import 'package:fair_split/services/error_messages.dart';
+import 'package:fair_split/services/meeting_settlement_service.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -214,7 +215,26 @@ class _LoginScreenState extends State<LoginScreen> {
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
-                  onPressed: () {
+                  onPressed: () async {
+                    // 게스트는 계정이 없어서 로그아웃하면 정보가 남지 않는다.
+                    final ok = await showDialog<bool>(
+                      context: context,
+                      builder: (context) => AlertDialog(
+                        title: const Text('게스트로 참여할까요?'),
+                        content: const Text(guestLogoutWarning),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(context, false),
+                            child: const Text('취소'),
+                          ),
+                          TextButton(
+                            onPressed: () => Navigator.pop(context, true),
+                            child: const Text('확인'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (ok != true || !context.mounted) return;
                     Navigator.push(
                       context,
                       MaterialPageRoute(

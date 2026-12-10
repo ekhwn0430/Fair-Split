@@ -57,7 +57,8 @@ class ParticipantInputScreen extends StatefulWidget {
   /// 정산 중 작성 값을 임시 저장할 곳. null이면 저장하지 않는다.
   final SettlementDraftStore? draftStore;
 
-  /// 이어서 하기로 들어왔을 때 복원할 값. 있으면 모임 기록보다 우선한다.
+  /// 이어서 하기로 들어왔을 때 복원할 값. 모임 정산이면 총무가 고친 칸만
+  /// 이 값을 쓰고 나머지는 모임 기록(mergeRoomIntoDraft)을 쓴다.
   final ParticipantInputDraft? restoredDraft;
 
   final ReceiptWorkingSet workingSet;
@@ -101,6 +102,9 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
   /// 영수증에 결제 시각이 없을 때 총무가 고르는 술자리 종료 시각.
   TimeOfDay? _endTime;
 
+  /// 총무가 지운 모임방 참여자 id. 재정산 때 다시 넣지 않는다.
+  final Set<String> _removedParticipantIds = {};
+
   @override
   void initState() {
     super.initState();
@@ -113,7 +117,44 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
         widget.workingSet.items,
         restored.workingSet.items,
       );
-      for (final participant in restored.participants) {
+      _removedParticipantIds.addAll(restored.removedParticipantIds);
+      // 모임 정산이면 총무가 고친 칸은 그대로 두고 나머지는 모임방의 최신
+      // 기록으로 채운다(정산을 취소한 뒤 참여자들이 정보를 고쳤을 수 있다).
+      final merged = widget.initialParticipants.isEmpty
+          ? restored.participants
+          : mergeRoomIntoDraft(
+              room: widget.initialParticipants,
+              draft: restored.participants,
+              removedIds: restored.removedParticipantIds,
+            );
+      final mergedIds = {for (final p in merged) p.id};
+      final draftIds = {for (final p in restored.participants) p.id};
+      _items = [
+        for (final item in _items)
+          item.copyWith(
+            assignments: [
+              for (final assignment in item.assignments)
+                if (mergedIds.contains(assignment.participantId)) assignment,
+            ],
+          ),
+      ];
+      final newcomers = [
+        for (final p in merged)
+          if (!draftIds.contains(p.id)) p.id,
+      ];
+      if (newcomers.isNotEmpty) {
+        // 새로 온 사람의 개인 주문만 미리 배정한다(기존 배정은 그대로).
+        _items = prefillAssignments(
+          _items,
+          [for (final p in merged) p.id],
+          {
+            for (final id in newcomers)
+              if (widget.personalOrderHints[id] != null)
+                id: widget.personalOrderHints[id]!,
+          },
+        );
+      }
+      for (final participant in merged) {
         final editable = _EditableParticipant.from(participant);
         final account = participant.bankAccount;
         if (account != null) {
@@ -125,7 +166,7 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
         _fillRegisteredAccount(editable);
         _participants.add(editable..addListener(_onChanged));
       }
-      _payerId = restored.payerId;
+      _payerId = mergedIds.contains(restored.payerId) ? restored.payerId : null;
       _startTime = restored.startTime;
       _endTime = restored.endTime;
       _clampAllToSession();
@@ -255,6 +296,7 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
         payerId: _payerId,
         startTime: _startTime,
         endTime: _endTime,
+        removedParticipantIds: {..._removedParticipantIds},
       ),
     );
   }
@@ -269,6 +311,7 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
 
   void _removeParticipant(_EditableParticipant participant) {
     setState(() {
+      if (!participant.addedByHost) _removedParticipantIds.add(participant.id);
       _participants.remove(participant);
       participant.dispose();
       // 삭제된 참여자에게 배정돼 있던 개인 주문 수량은 배정을 해제한다.
@@ -391,11 +434,18 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
       final name = participant.displayName;
       final join = participant.joinMinutes(start);
       final leave = participant.leaveMinutes(start);
+      // 모임방 '먼저 가요' 버튼으로 기록된 퇴장은 실제 시각이라 입력 실수가
+      // 아니다. 시작 직후(1분 안)나 '술자리 시작' 전에 나간 사람도 있으므로
+      // 막지 않는다. 계산기는 이런 사람의 참석 시간을 0분으로 본다.
+      final leaveRecorded = participant.hasRecordedLeave;
       if (join != null && join >= length) {
         problems.add('$name의 도착 시각이 술자리 종료 이후예요.');
-      } else if (leave != null && leave <= 0) {
+      } else if (leave != null && leave <= 0 && !leaveRecorded) {
         problems.add('$name의 퇴장 시각이 술자리 시작 이전이에요.');
-      } else if (join != null && leave != null && leave <= join) {
+      } else if (join != null &&
+          leave != null &&
+          leave <= join &&
+          !(leaveRecorded && participant.hasRecordedArrival)) {
         problems.add('$name의 퇴장 시각이 도착 시각보다 빨라요.');
       }
     }
@@ -758,12 +808,15 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
 /// 입력 중인 참여자 한 명의 상태.
 class _EditableParticipant {
   _EditableParticipant({required this.id})
-    : name = TextEditingController(),
+    : addedByHost = true,
+      edited = {},
+      name = TextEditingController(),
       joinTime = ValueNotifier<TimeOfDay?>(null),
       leaveTime = ValueNotifier<TimeOfDay?>(null),
       ateFood = ValueNotifier<bool>(true),
       drankAlcohol = ValueNotifier<bool>(false),
       drankBeverage = ValueNotifier<bool>(false),
+      beverageCount = ValueNotifier<int>(1),
       bankName = TextEditingController(),
       accountHolder = TextEditingController(),
       accountNumber = TextEditingController();
@@ -772,6 +825,8 @@ class _EditableParticipant {
   /// 그대로 넘기고, 화면에는 시:분으로 보여준다.
   _EditableParticipant.from(Participant participant)
     : id = participant.id,
+      addedByHost = participant.addedByHost,
+      edited = {...participant.editedFields},
       name = TextEditingController(text: participant.name),
       joinTime = ValueNotifier<TimeOfDay?>(
         participant.joinTime ??
@@ -788,6 +843,9 @@ class _EditableParticipant {
       ateFood = ValueNotifier<bool>(participant.ateFood),
       drankAlcohol = ValueNotifier<bool>(participant.drankAlcohol),
       drankBeverage = ValueNotifier<bool>(participant.drankBeverage),
+      beverageCount = ValueNotifier<int>(
+        participant.beverageCount > 0 ? participant.beverageCount : 1,
+      ),
       bankName = TextEditingController(),
       accountHolder = TextEditingController(),
       accountNumber = TextEditingController(),
@@ -795,6 +853,13 @@ class _EditableParticipant {
       _serverLeftAt = participant.leftAt;
 
   final String id;
+
+  /// 총무가 이 화면에서 추가한 참여자인지(모임방 참여자가 아님).
+  final bool addedByHost;
+
+  /// 총무가 직접 고친 칸([ParticipantField]). 재정산 때 이 칸만 유지한다.
+  final Set<String> edited;
+
   final TextEditingController name;
   final ValueNotifier<TimeOfDay?> joinTime;
   final ValueNotifier<TimeOfDay?> leaveTime;
@@ -803,6 +868,9 @@ class _EditableParticipant {
   final ValueNotifier<bool> ateFood;
   final ValueNotifier<bool> drankAlcohol;
   final ValueNotifier<bool> drankBeverage;
+
+  /// 마신 음료수 개수(1 이상). [drankBeverage]일 때만 쓴다.
+  final ValueNotifier<int> beverageCount;
 
   /// 결제자로 선택됐을 때만 화면에 보여주는 임시 계좌 정보 입력칸
   /// (PayerAccountSection). 결제자가 아니면 값이 비어 있어도 무방하다.
@@ -833,14 +901,21 @@ class _EditableParticipant {
     return time == null ? null : minutesFromSessionStart(time, start);
   }
 
+  /// 모임방 버튼으로 기록된 도착·퇴장 시각을 그대로 쓰고 있는지.
+  bool get hasRecordedArrival => _serverArrivedAt != null;
+  bool get hasRecordedLeave => _serverLeftAt != null;
+
   /// null이면 '도착 (시작부터)'. 모임방 기록 대신 이 값을 쓴다.
-  void setJoinTime(TimeOfDay? time) {
+  /// [byHost]가 false면 화면 표시를 맞춘 것이라 총무 수정으로 치지 않는다.
+  void setJoinTime(TimeOfDay? time, {bool byHost = true}) {
+    if (byHost) edited.add(ParticipantField.arrival);
     _serverArrivedAt = null;
     joinTime.value = time;
   }
 
   /// null이면 '퇴장 (끝까지)'. 모임방 기록 대신 이 값을 쓴다.
-  void setLeaveTime(TimeOfDay? time) {
+  void setLeaveTime(TimeOfDay? time, {bool byHost = true}) {
+    if (byHost) edited.add(ParticipantField.leave);
     _serverLeftAt = null;
     leaveTime.value = time;
   }
@@ -862,7 +937,7 @@ class _EditableParticipant {
                       SessionPosition.beforeStart ||
                   minutesFromSessionStart(join, start) == 0);
     if (joinAtOrBeforeStart) {
-      setJoinTime(null);
+      setJoinTime(null, byHost: false);
       count++;
     }
 
@@ -877,7 +952,7 @@ class _EditableParticipant {
                     minutesFromSessionStart(leave, start) ==
                         end.difference(start).inMinutes);
       if (leaveAtOrAfterEnd) {
-        setLeaveTime(null);
+        setLeaveTime(null, byHost: false);
         count++;
       }
     }
@@ -885,6 +960,11 @@ class _EditableParticipant {
   }
 
   void addListener(VoidCallback listener) {
+    // 저장보다 먼저 '총무가 이름을 고쳤다'를 기록한다.
+    final originalName = name.text;
+    name.addListener(() {
+      if (name.text != originalName) edited.add(ParticipantField.name);
+    });
     name.addListener(listener);
     joinTime.addListener(listener);
     leaveTime.addListener(listener);
@@ -894,6 +974,7 @@ class _EditableParticipant {
     ateFood.addListener(listener);
     drankAlcohol.addListener(listener);
     drankBeverage.addListener(listener);
+    beverageCount.addListener(listener);
     bankName.addListener(listener);
     accountHolder.addListener(listener);
     accountNumber.addListener(listener);
@@ -922,8 +1003,11 @@ class _EditableParticipant {
     ateFood: ateFood.value,
     drankAlcohol: drankAlcohol.value,
     drankBeverage: drankBeverage.value,
+    beverageCount: drankBeverage.value ? beverageCount.value : 0,
     isPayer: isPayer,
     bankAccount: isPayer ? _bankAccountOrNull : null,
+    editedFields: {...edited},
+    addedByHost: addedByHost,
   );
 
   void dispose() {
@@ -933,6 +1017,7 @@ class _EditableParticipant {
     ateFood.dispose();
     drankAlcohol.dispose();
     drankBeverage.dispose();
+    beverageCount.dispose();
     bankName.dispose();
     accountHolder.dispose();
     accountNumber.dispose();
@@ -1019,7 +1104,10 @@ class _ParticipantCard extends StatelessWidget {
                       icon: Icons.restaurant,
                       label: '음식 섭취',
                       selected: value,
-                      onTap: () => participant.ateFood.value = !value,
+                      onTap: () {
+                        participant.edited.add(ParticipantField.food);
+                        participant.ateFood.value = !value;
+                      },
                     ),
                   ),
                 ),
@@ -1031,11 +1119,78 @@ class _ParticipantCard extends StatelessWidget {
                       icon: Icons.local_bar,
                       label: '소주·맥주',
                       selected: value,
-                      onTap: () => participant.drankAlcohol.value = !value,
+                      onTap: () {
+                        participant.edited.add(ParticipantField.alcohol);
+                        participant.drankAlcohol.value = !value;
+                      },
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: participant.drankBeverage,
+                    builder: (context, value, _) => _ToggleOption(
+                      icon: Icons.local_drink,
+                      label: '음료',
+                      selected: value,
+                      onTap: () {
+                        participant.edited.add(ParticipantField.beverage);
+                        participant.drankBeverage.value = !value;
+                      },
                     ),
                   ),
                 ),
               ],
+            ),
+            ValueListenableBuilder<bool>(
+              valueListenable: participant.drankBeverage,
+              builder: (context, drank, _) {
+                if (!drank) return const SizedBox.shrink();
+                return ValueListenableBuilder<int>(
+                  valueListenable: participant.beverageCount,
+                  builder: (context, count, _) => Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Row(
+                      children: [
+                        const Text(
+                          '마신 음료수',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                        const Spacer(),
+                        IconButton(
+                          tooltip: '음료수 1개 빼기',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: count > 1
+                              ? () {
+                                  participant.edited
+                                      .add(ParticipantField.beverage);
+                                  participant.beverageCount.value = count - 1;
+                                }
+                              : null,
+                          icon: const Icon(Icons.remove_circle_outline),
+                        ),
+                        Text(
+                          '$count개',
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        IconButton(
+                          tooltip: '음료수 1개 더하기',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () {
+                            participant.edited.add(ParticipantField.beverage);
+                            participant.beverageCount.value = count + 1;
+                          },
+                          icon: const Icon(Icons.add_circle_outline),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
           ],
         ),
@@ -1369,6 +1524,60 @@ class _SessionTimeCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 정산을 다시 열 때 임시 저장된 참여자([draft])와 모임방의 최신 기록
+/// ([room])을 합친다.
+///
+/// - 모임방 참여자: 총무가 고친 칸([Participant.editedFields])은 임시 저장값,
+///   나머지 칸은 모임방 최신 값. 결제자 계좌는 임시 저장값을 쓴다.
+/// - 총무가 추가한 참여자: 그대로 둔다.
+/// - 모임방에서 나간 참여자: 뺀다.
+/// - 새로 들어온 모임방 참여자: 총무가 지운 사람([removedIds])이 아니면 뒤에 붙인다.
+List<Participant> mergeRoomIntoDraft({
+  required List<Participant> room,
+  required List<Participant> draft,
+  Set<String> removedIds = const {},
+}) {
+  final roomById = {for (final p in room) p.id: p};
+  final merged = <Participant>[];
+  for (final saved in draft) {
+    final latest = roomById[saved.id];
+    if (latest == null) {
+      if (saved.addedByHost) merged.add(saved);
+      continue;
+    }
+    bool keep(String field) => saved.editedFields.contains(field);
+    final keepArrival = keep(ParticipantField.arrival);
+    final keepLeave = keep(ParticipantField.leave);
+    final keepBeverage = keep(ParticipantField.beverage);
+    merged.add(
+      Participant(
+        id: saved.id,
+        name: keep(ParticipantField.name) ? saved.name : latest.name,
+        joinTime: keepArrival ? saved.joinTime : latest.joinTime,
+        arrivedAt: keepArrival ? saved.arrivedAt : latest.arrivedAt,
+        leaveTime: keepLeave ? saved.leaveTime : latest.leaveTime,
+        leftAt: keepLeave ? saved.leftAt : latest.leftAt,
+        ateFood: keep(ParticipantField.food) ? saved.ateFood : latest.ateFood,
+        drankAlcohol: keep(ParticipantField.alcohol)
+            ? saved.drankAlcohol
+            : latest.drankAlcohol,
+        drankBeverage:
+            keepBeverage ? saved.drankBeverage : latest.drankBeverage,
+        beverageCount:
+            keepBeverage ? saved.beverageCount : latest.beverageCount,
+        isPayer: saved.isPayer,
+        bankAccount: saved.bankAccount,
+        editedFields: saved.editedFields,
+      ),
+    );
+  }
+  final known = {for (final p in draft) p.id, ...removedIds};
+  for (final p in room) {
+    if (!known.contains(p.id)) merged.add(p);
+  }
+  return merged;
 }
 
 /// 영수증 단계에서 항목을 고친 뒤 참여자 입력으로 다시 왔을 때, 이전에

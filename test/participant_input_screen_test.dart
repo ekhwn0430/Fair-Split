@@ -250,4 +250,66 @@ void main() {
     );
     expect(findSettleButton().onPressed, isNull);
   });
+
+  testWidgets(
+    '모임방에서 시작 직후(1분 안)에 퇴장을 기록한 참여자가 있어도 정산할 수 있다',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1080, 2400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final start = DateTime(2026, 12, 9, 17, 16, 53);
+      final workingSet = ReceiptWorkingSet(
+        items: [
+          SettlementItem(
+            id: 'a',
+            name: '치킨',
+            price: 20000,
+            quantity: 1,
+            category: ItemCategory.food,
+          ),
+        ],
+        totalAmount: 20000,
+        // 결제 시각이 종료 시각이 되어 참석 시간 검사가 켜진다.
+        paidAt: start.add(const Duration(hours: 2)),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ParticipantInputScreen(
+            workingSet: workingSet,
+            startedAt: start,
+            initialParticipants: [
+              Participant(id: 'host', name: '총무', arrivedAt: start),
+              // 시작 6초 전에 도착하고 시작 6초 뒤에 '먼저 가요'를 눌렀다.
+              Participant(
+                id: 'early',
+                name: '먼저간사람',
+                arrivedAt: start.subtract(const Duration(seconds: 6)),
+                leftAt: start.add(const Duration(seconds: 6)),
+              ),
+              // '술자리 시작'을 누르기 전에 이미 나갔다.
+              Participant(
+                id: 'before',
+                name: '시작전퇴장',
+                arrivedAt: start.subtract(const Duration(minutes: 10)),
+                leftAt: start.subtract(const Duration(minutes: 1)),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.textContaining('시작 이전'), findsNothing);
+      expect(find.textContaining('도착 시각보다 빨라요'), findsNothing);
+      final button = tester.widget<FilledButton>(
+        find.ancestor(
+          of: find.text('정산 결과 확인하기'),
+          matching: find.byType(FilledButton),
+        ),
+      );
+      expect(button.onPressed, isNotNull);
+    },
+  );
 }
+

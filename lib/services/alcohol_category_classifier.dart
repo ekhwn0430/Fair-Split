@@ -45,3 +45,54 @@ const _premiumAlcoholKeywords = [
 /// Gemini 응답의 system instruction에 적힌 일반 주류 예시와 맞춘 키워드
 /// 목록. '맥주'처럼 '생맥주'와도 겹치는 단어는 넣지 않는다.
 const _regularAlcoholKeywords = ['소주', '병맥주', '막걸리', '청하'];
+
+/// 메뉴명만으로 '음료'(콜라·사이다 등 무알코올 음료)인지 판단한다.
+/// 주류 키워드가 섞여 있으면(예: 콜라 하이볼) 음료로 보지 않는다.
+bool isBeverageName(String name) {
+  final normalized = name.replaceAll(' ', '').toLowerCase();
+  if (normalized.isEmpty) return false;
+  if (classifyAlcoholByName(normalized) != null) return false;
+  for (final keyword in _alcoholHintKeywords) {
+    if (normalized.contains(keyword)) return false;
+  }
+  for (final keyword in _beverageKeywords) {
+    if (normalized.contains(keyword)) return true;
+  }
+  return false;
+}
+
+/// 음료 키워드와 함께 쓰여도 음료가 아닌 것으로 볼 주류 단서.
+const _alcoholHintKeywords = ['맥주', '소맥', '칵테일', '보드카', '럼', '진토닉'];
+
+const _beverageKeywords = [
+  '콜라',
+  '펩시',
+  '코카',
+  '사이다',
+  '스프라이트',
+  '환타',
+  '밀키스',
+  '탄산',
+  '음료',
+  '주스',
+  '쥬스',
+  '에이드',
+  '생수',
+  '트레비',
+  '토닉워터',
+  '아이스티',
+  '커피',
+  '아메리카노',
+  '라떼',
+  '웰치스',
+  '갈아만든배',
+  '데미소다',
+  '포카리',
+  '게토레이',
+  '파워에이드',
+  'coke',
+  'cola',
+  'cider',
+  'sprite',
+  'juice',
+];

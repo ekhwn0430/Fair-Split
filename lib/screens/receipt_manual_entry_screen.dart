@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/settlement_models.dart';
+import '../services/alcohol_category_classifier.dart';
 import '../services/settlement_draft_store.dart';
 import '../theme/app_theme.dart';
 import '../widgets/settlement_step_indicator.dart';
@@ -177,7 +178,26 @@ class _ManualItem {
     : name = TextEditingController(),
       unitPriceText = TextEditingController(),
       quantityText = TextEditingController(text: '1'),
-      category = ValueNotifier<ItemCategory>(ItemCategory.food);
+      category = ValueNotifier<ItemCategory>(ItemCategory.food) {
+    // 콜라·사이다처럼 이름만 봐도 음료인 메뉴는 분류를 '음료'로 맞춘다.
+    // 사용자가 분류를 직접 바꾼 뒤에는 건드리지 않는다.
+    name.addListener(() {
+      if (_categoryTouched) return;
+      final next =
+          isBeverageName(name.text) ? ItemCategory.beverage : ItemCategory.food;
+      if (category.value != next) {
+        _autoSetting = true;
+        category.value = next;
+        _autoSetting = false;
+      }
+    });
+    category.addListener(() {
+      if (!_autoSetting) _categoryTouched = true;
+    });
+  }
+
+  bool _categoryTouched = false;
+  bool _autoSetting = false;
 
   final String id;
   final TextEditingController name;
