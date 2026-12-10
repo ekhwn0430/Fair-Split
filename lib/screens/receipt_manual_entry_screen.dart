@@ -43,10 +43,13 @@ class _ReceiptManualEntryScreenState extends State<ReceiptManualEntryScreen> {
         item.unitPriceText.text = row.unitPrice;
         item.quantityText.text = row.quantity;
         item.category.value = row.category;
-        // 이어서 작성하는 항목은 이미 건드린 칸으로 보고 오류를 바로 보여준다.
+        // 이어서 작성하는 항목 중 뭔가 적혀 있던 줄은 이미 건드린 칸으로 보고
+        // 오류를 바로 보여준다. 빈 줄은 새로 연 것처럼 둔다.
+        final started =
+            row.name.trim().isNotEmpty || row.unitPrice.trim().isNotEmpty;
         item
-          ..nameTouched = true
-          ..unitPriceTouched = true;
+          ..nameTouched = started
+          ..unitPriceTouched = started;
         _items.add(item..addListener(_onChanged));
       }
       return;
@@ -182,12 +185,12 @@ class _ManualItem {
       unitPriceText = TextEditingController(),
       quantityText = TextEditingController(text: '1'),
       category = ValueNotifier<ItemCategory>(ItemCategory.food) {
-    // 콜라·사이다처럼 이름만 봐도 음료인 메뉴는 분류를 '음료'로 맞춘다.
-    // 사용자가 분류를 직접 바꾼 뒤에는 건드리지 않는다.
+    // 콜라·사이다는 '음료', 소주·병맥주는 '일반주류', 생맥주·하이볼은
+    // '고가주류'처럼 이름만 봐도 아는 메뉴는 분류를 맞춘다. 사용자가 분류를
+    // 직접 바꾼 뒤에는 건드리지 않는다.
     name.addListener(() {
       if (_categoryTouched) return;
-      final next =
-          isBeverageName(name.text) ? ItemCategory.beverage : ItemCategory.food;
+      final next = categoryFromMenuName(name.text);
       if (category.value != next) {
         _autoSetting = true;
         category.value = next;
@@ -592,3 +595,11 @@ final _amountInputFormatters = <TextInputFormatter>[
 
 String _formatWon(int amount) =>
     amount.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+$)'), (_) => ',');
+
+/// 메뉴명만으로 짐작한 분류. 모르면 '음식'.
+ItemCategory categoryFromMenuName(String name) {
+  if (isBeverageName(name)) return ItemCategory.beverage;
+  final alcohol = classifyAlcoholByName(name);
+  if (alcohol != null) return fromGeminiCategory(alcohol);
+  return ItemCategory.food;
+}

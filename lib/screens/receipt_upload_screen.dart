@@ -195,11 +195,13 @@ class _ReceiptUploadScreenState extends State<ReceiptUploadScreen> {
       if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
 
       // 참여자 입력에서 뒤로 왔다. 영수증 단계를 작성하던 값으로 다시 연다.
-      final receiptDraft = _latestReceiptDraft;
-      if (receiptDraft == null) {
-        await _loadDrafts();
-        return;
-      }
+      // 작성 값이 없거나 비어 있으면(다른 영수증 입력을 열었다 닫은 경우 등)
+      // 참여자 입력에 쓰던 항목으로 영수증 단계를 다시 채운다.
+      final latest = _latestReceiptDraft;
+      final receiptDraft = hasReceiptRows(latest)
+          ? latest!
+          : receiptDraftFromWorkingSet(current, manual: manual);
+      _latestReceiptDraft = receiptDraft;
       participantDraft = recorder.latestParticipantInput ?? participantDraft;
       final edited = await _openReceiptStep(
         manual: manual,
@@ -698,4 +700,34 @@ class _RecordingDraftStore implements SettlementDraftStore {
     latestParticipantInput = null;
     await inner?.clear();
   }
+}
+
+/// 영수증 단계 작성 값에 실제로 입력된 줄이 있는지.
+bool hasReceiptRows(ReceiptDraft? draft) =>
+    draft != null &&
+    draft.rows.any(
+      (row) => row.name.trim().isNotEmpty || row.unitPrice.trim().isNotEmpty,
+    );
+
+/// 확정했던 영수증 항목으로 영수증 단계 작성 값을 다시 만든다. 단가는 줄
+/// 합계를 수량으로 나눠 되돌린다.
+ReceiptDraft receiptDraftFromWorkingSet(
+  ReceiptWorkingSet workingSet, {
+  required bool manual,
+}) {
+  return ReceiptDraft(
+    source: manual ? 'manual' : 'scan',
+    rows: [
+      for (final item in workingSet.items)
+        ReceiptDraftRow(
+          name: item.name,
+          unitPrice:
+              '${item.quantity > 0 ? (item.price / item.quantity).round() : item.price}',
+          quantity: '${item.quantity}',
+          category: item.category,
+        ),
+    ],
+    totalText: workingSet.totalAmount?.toString() ?? '',
+    paidAt: workingSet.paidAt,
+  );
 }

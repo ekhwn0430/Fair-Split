@@ -44,7 +44,17 @@ const _premiumAlcoholKeywords = [
 
 /// Gemini 응답의 system instruction에 적힌 일반 주류 예시와 맞춘 키워드
 /// 목록. '맥주'처럼 '생맥주'와도 겹치는 단어는 넣지 않는다.
-const _regularAlcoholKeywords = ['소주', '병맥주', '막걸리', '청하'];
+const _regularAlcoholKeywords = [
+  '소주',
+  '병맥주',
+  '막걸리',
+  '청하',
+  // 자주 쓰는 소주 상표명
+  '참이슬',
+  '처음처럼',
+  '진로',
+  '좋은데이',
+];
 
 /// 메뉴명만으로 '음료'(콜라·사이다 등 무알코올 음료)인지 판단한다.
 /// 주류 키워드가 섞여 있으면(예: 콜라 하이볼) 음료로 보지 않는다.
