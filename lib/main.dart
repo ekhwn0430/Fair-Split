@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'firebase_options.dart';
-import 'screens/login_screen.dart';
-import 'screens/home_screen.dart';
+import 'screens/app_root.dart';
 import 'theme/app_theme.dart';
 
 void main() async {
@@ -33,24 +31,8 @@ class MyApp extends StatelessWidget {
           },
         ),
       ),
-      home: StreamBuilder<User?>(
-        stream: FirebaseAuth.instance.authStateChanges(),
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Scaffold(
-              body: Center(
-                child: CircularProgressIndicator(
-                  color: Color(0xFF1D9E75),
-                ),
-              ),
-            );
-          }
-          if (snapshot.hasData) {
-            return const HomeScreen();
-          }
-          return const LoginScreen();
-        },
-      ),
+      // 회원 로그인 / 게스트 참여 상태에 따라 첫 화면을 고른다.
+      home: const AppRoot(),
     );
   }
 }

@@ -6,6 +6,8 @@ import 'package:fair_split/screens/receipt_upload_screen.dart';
 import 'package:fair_split/services/auth_service.dart';
 import 'package:fair_split/services/error_messages.dart';
 import 'package:fair_split/services/gemini_receipt_service.dart';
+import 'package:fair_split/screens/app_root.dart';
+import 'package:fair_split/services/guest_session_store.dart';
 import 'package:fair_split/services/meeting_settlement_service.dart';
 import 'package:fair_split/services/receipt_storage_service.dart';
 import 'package:fair_split/services/settlement_draft_store.dart';
@@ -347,7 +349,7 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
       participants.add(
         Participant(
           id: entry.key,
-          name: (member['name'] ?? '').toString(),
+          name: memberDisplayName(member),
           arrivedAt: toDate(member['arrivedAt']),
           leftAt: toDate(member['leftAt']),
           ateFood: member['eatFood'] as bool? ?? true,
@@ -463,7 +465,8 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
     } catch (_) {
       // 명단에서 못 지워도 이 기기에서는 나간다.
     }
-    if (mounted) Navigator.of(context).pop();
+    await const GuestSessionStore().clear();
+    if (mounted) AppRoot.restart(context);
   }
 
   @override
@@ -508,8 +511,12 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
 
           final data = snapshot.data!.data() as Map<String, dynamic>?;
           if (data == null) {
-            // 총무가 모임을 취소(삭제)했다.
-            return const _CancelledNotice();
+            // 총무가 모임을 취소(삭제)했다. 게스트는 돌아올 모임이 없으므로
+            // 기기에 남겨 둔 참여 정보를 지운다.
+            if (widget.guestId != null) {
+              const GuestSessionStore().clear();
+            }
+            return _CancelledNotice(isGuest: widget.guestId != null);
           }
           final members = data['members'] as Map<String, dynamic>? ?? {};
           final status = data['status'] ?? 'waiting';
@@ -1048,7 +1055,9 @@ class _MeetingRoomScreenState extends State<MeetingRoomScreen> {
 
 /// 총무가 모임을 취소해 모임 정보가 사라졌을 때 참여자 화면에 보여준다.
 class _CancelledNotice extends StatelessWidget {
-  const _CancelledNotice();
+  const _CancelledNotice({required this.isGuest});
+
+  final bool isGuest;
 
   @override
   Widget build(BuildContext context) {
@@ -1071,7 +1080,10 @@ class _CancelledNotice extends StatelessWidget {
             ),
             const SizedBox(height: 24),
             FilledButton(
-              onPressed: () => Navigator.of(context).pop(),
+              // 게스트는 이 모임방이 첫 화면일 수 있어 처음 화면부터 다시 연다.
+              onPressed: () => isGuest
+                  ? AppRoot.restart(context)
+                  : Navigator.of(context).pop(),
               child: const Text('나가기'),
             ),
           ],

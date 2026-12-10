@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:fair_split/services/guest_session_store.dart';
 import 'package:fair_split/services/meeting_settlement_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'meeting_room_screen.dart';
@@ -81,6 +82,17 @@ class _GuestJoinScreenState extends State<GuestJoinScreen> {
           'isGuest': true,
         }
       });
+
+      // 게스트가 직접 로그아웃하기 전까지는 앱을 다시 열어도 이 모임방으로
+      // 들어오게 기기에 남겨 둔다.
+      await const GuestSessionStore().save(
+        GuestSession(
+          meetingId: meetingDoc.id,
+          meetingName: (meetingDoc['name'] ?? '').toString(),
+          guestId: guestId,
+          guestName: '$name (게스트)',
+        ),
+      );
 
       if (mounted) {
         Navigator.pushReplacement(
