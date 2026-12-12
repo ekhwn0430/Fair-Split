@@ -409,6 +409,7 @@ class SettlementResult {
     this.roundingUnit = 1,
     this.remainder = 0,
     this.remainderPayerId,
+    this.rouletteCandidateIds = const [],
     this.isTimeWeighted = false,
   });
 
@@ -430,6 +431,9 @@ class SettlementResult {
 
   /// 룰렛 당첨자 id. 나머지가 0이면 null.
   final String? remainderPayerId;
+
+  /// 룰렛 후보(낼 돈이 있는 참여자) id. 나머지가 0이면 비어 있다.
+  final List<String> rouletteCandidateIds;
 
   /// 참석 시간 가중치를 적용했는지(시간 정보가 없으면 false).
   final bool isTimeWeighted;

@@ -219,8 +219,10 @@ class FairSettlementCalculator implements SettlementCalculator {
         payable - rounded.values.fold<int>(0, (sum, value) => sum + value);
 
     String? winner;
+    var candidates = const <String>[];
     if (remainder > 0) {
-      winner = _pickRemainderPayer(ids, beforeRounding);
+      candidates = _rouletteCandidates(ids, beforeRounding);
+      winner = _pickRemainderPayer(ids, candidates);
       rounded[winner] = rounded[winner]! + remainder;
     }
 
@@ -249,16 +251,20 @@ class FairSettlementCalculator implements SettlementCalculator {
       roundingUnit: unit,
       remainder: remainder,
       remainderPayerId: winner,
+      rouletteCandidateIds: candidates,
       isTimeWeighted: minutes != null,
     );
   }
 
-  String _pickRemainderPayer(List<String> ids, Map<String, int> amounts) {
+  /// 낼 돈이 있는 사람만 룰렛 후보로 둔다(아무것도 안 먹은 사람은 제외).
+  List<String> _rouletteCandidates(List<String> ids, Map<String, int> amounts) {
+    final candidates = [for (final id in ids) if (amounts[id]! > 0) id];
+    return candidates.isEmpty ? ids : candidates;
+  }
+
+  String _pickRemainderPayer(List<String> ids, List<String> pool) {
     final fixed = remainderPayerId;
     if (fixed != null && ids.contains(fixed)) return fixed;
-    // 낼 돈이 있는 사람 중에서만 뽑는다(아무것도 안 먹은 사람은 제외).
-    final candidates = [for (final id in ids) if (amounts[id]! > 0) id];
-    final pool = candidates.isEmpty ? ids : candidates;
     return pool[Random(rouletteSeed).nextInt(pool.length)];
   }
 

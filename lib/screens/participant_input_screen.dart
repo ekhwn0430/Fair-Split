@@ -7,14 +7,16 @@ import '../services/fair_settlement_calculator.dart';
 import '../services/settlement_draft_store.dart';
 import '../theme/app_theme.dart';
 import '../widgets/payer_account_section.dart';
+import '../widgets/roulette_dialog.dart';
 import '../widgets/session_time_picker.dart';
 import '../widgets/settlement_step_indicator.dart';
 import 'settlement_result_screen.dart';
 
 /// 참여자를 입력하고, 개인 주문 항목을 참여자에게 배정하는 화면.
 ///
-/// 1차 모임 하나만 다루며(1차·2차 확장은 추후 과제), 최소 1명 이상의
-/// 참여자가 있어야 다음 단계(정산 결과)로 이동할 수 있다.
+/// 영수증 한 장(술자리 하나)만 다룬다. 1차·2차는 술자리를 따로 만들어
+/// 정산하기로 했다. 최소 1명 이상의 참여자가 있어야 다음 단계(정산 결과)로
+/// 이동할 수 있다.
 ///
 /// 모임방에서 들어오면 참여자·도착/퇴장 시각·체크 항목·결제자(총무)와
 /// 계좌가 미리 채워진다. 영수증만으로 들어오면 빈 참여자 한 명으로 시작한다.
@@ -620,18 +622,47 @@ class _ParticipantInputScreenState extends State<ParticipantInputScreen> {
     participant.setLeaveTime(time);
   }
 
-  void _goToResult() {
+  // 룰렛 시드는 이 화면에서 한 번만 정한다. 결과 화면에서 뒤로 왔다가
+  // 다시 가도 당첨자가 바뀌지 않는다.
+  final int _rouletteSeed = Random().nextInt(1 << 31);
+
+  Future<void> _goToResult() async {
     final participants = [
       for (final p in _participants) p.toParticipant(isPayer: p.id == _payerId),
     ];
 
-    // 룰렛 시드는 이 화면에서 한 번만 정한다. 결과 화면을 다시 그려도
-    // 당첨자가 바뀌지 않는다.
     final calculator = FairSettlementCalculator(
       startedAt: _sessionStart,
       endedAt: _sessionEnd,
-      rouletteSeed: Random().nextInt(1 << 31),
+      rouletteSeed: _rouletteSeed,
     );
+
+    // 남는 금액이 있으면 결과 화면 전에 룰렛을 돌린다.
+    SettlementResult? preview;
+    try {
+      preview = calculator.calculate(
+        items: _items,
+        participants: participants,
+        receiptTotalAmount: widget.workingSet.totalAmount,
+      );
+    } on SettlementInputException {
+      preview = null; // 결과 화면이 오류를 보여준다.
+    }
+    final winnerId = preview?.remainderPayerId;
+    if (preview != null &&
+        winnerId != null &&
+        preview.rouletteCandidateIds.length > 1) {
+      final candidates = preview.rouletteCandidateIds;
+      final nameById = {for (final p in participants) p.id: p.name};
+      final confirmed = await showRouletteDialog(
+        context,
+        names: [for (final id in candidates) nameById[id] ?? ''],
+        winnerIndex: candidates.indexOf(winnerId),
+        amount: preview.remainder,
+      );
+      if (!confirmed || !mounted) return;
+    }
+    if (!mounted) return;
 
     Navigator.of(context).push(
       MaterialPageRoute(
