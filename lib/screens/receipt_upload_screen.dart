@@ -357,6 +357,15 @@ class _ReceiptUploadScreenState extends State<ReceiptUploadScreen> {
       children: [
         Row(
           children: [
+            // 모임방이나 홈에서 들어왔으면 화면 안에서도 돌아갈 수 있게 한다.
+            if (Navigator.of(context).canPop()) ...[
+              IconButton(
+                icon: const Icon(Icons.arrow_back),
+                tooltip: '뒤로',
+                onPressed: () => Navigator.of(context).maybePop(),
+              ),
+              const SizedBox(width: 4),
+            ],
             const Icon(Icons.balance_outlined, color: AppColors.primary, size: 26),
             const SizedBox(width: 8),
             const Text(

@@ -177,4 +177,36 @@ void main() {
     expect(find.text('영수증 이미지 전송 안내'), findsNothing);
     expect(find.text('영수증을 분석하는 중입니다...'), findsOneWidget);
   });
+
+  testWidgets('다른 화면에서 열면 뒤로 가기 버튼이 있고, 첫 화면이면 없다', (tester) async {
+    final service = GeminiReceiptService.withModel(
+      GenerativeModel(model: 'test-model', apiKey: 'test-key'),
+    );
+    Widget upload() =>
+        ReceiptUploadScreen(service: service, storage: ReceiptStorageService());
+
+    await tester.pumpWidget(MaterialApp(home: upload()));
+    await tester.pump();
+    expect(find.byTooltip('뒤로'), findsNothing);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.of(context)
+                .push(MaterialPageRoute<void>(builder: (_) => upload())),
+            child: const Text('열기'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('열기'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('뒤로'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('뒤로'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ReceiptUploadScreen), findsNothing);
+    expect(find.text('열기'), findsOneWidget);
+  });
 }
